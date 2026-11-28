@@ -127,11 +127,11 @@ Build for that tag again (`gh workflow run build.yml -f tag=…` re-attaches wit
 - **Commit a finished piece of work, not every edit.** One logical change per commit — a feature, a fix, a docs
   pass — so the history reads well. Several small tweaks in a row go into one commit, not five.
 - Commit format: `scope: description` (e.g. `window: restore size and position on launch`).
-- **Version: one commit, one patch.** `package.json` holds `0.x.y`; bump `y` by one in the same commit, and
-  roll the tenth into the next minor (`0.7.9` → `0.8.0`), so a minor reads as «ten improvements». Nothing
+- **Version: one commit, one patch.** `package.json` holds `x.y.z`; bump `z` by one in the same commit.
+  **No part ever goes past 9**: the tenth rolls into the next one up (`1.7.9` → `1.8.0`, `1.9.9` → `2.0.0`), so a
+  minor reads as «ten improvements». A bigger jump (a new major for a rewrite) is the developer's call. Nothing
   else carries a version: `nix/magscribe.nix` and the About window both read this field (the flake's `release` is the
-  version of a published build, not of the code). `1.0.0` comes when
-  the app is actually released, not before.
+  version of a published build, not of the code).
 - **A release is the developer's call**: the tag `v<version>` and `gh release create` publish a build that the
   flake installs from, so they wait for the developer's word (see Release above). Pushing commits does not.
 - Never rewrite history that is already on `origin` (no force-push to `main`).

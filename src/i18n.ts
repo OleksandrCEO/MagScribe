@@ -178,10 +178,10 @@ const uk = {
 
   /** The models themselves: what each is for, and what the row says about it. */
   model: {
-    parakeet: 'швидка й без відеокарти; англійські терміни розпізнає гірше',
-    turbo: 'найшвидша на відеокарті; без неї повільна',
-    large: 'найточніша з Whisper, повільніша за turbo',
-    recommended: 'рекомендована',
+    parakeet: 'Найшвидша, але не завжди точна',
+    turbo: 'Швидка на відеокарті з гарною точністю',
+    large: 'Найточніша, але найповільніша',
+    recommended: 'рекомендовано',
     downloaded: 'завантажена',
     downloading: 'завантажується',
     stale: 'завантажена частково',
@@ -467,9 +467,9 @@ const en: typeof uk = {
   },
 
   model: {
-    parakeet: 'fast without a graphics card too; weaker on English terms',
-    turbo: 'the fastest on a graphics card; slow without one',
-    large: 'the most accurate Whisper, slower than turbo',
+    parakeet: 'The fastest, but not always accurate',
+    turbo: 'Fast on a graphics card, with good accuracy',
+    large: 'The most accurate, but the slowest',
     recommended: 'recommended',
     downloaded: 'downloaded',
     downloading: 'downloading',
