@@ -12,6 +12,7 @@ import {
   powerSaveBlocker,
   protocol,
   screen,
+  session,
   shell,
 } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -182,8 +183,10 @@ const openBundle = (options: BrowserWindowConstructorOptions, hash = ''): Browse
   });
 
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Not even within the bundle: a relative link in a summary (`[x](chapter2.md)`) would swap the page for a 404 and
+  // take the unsaved results with it. Only the page itself may load again (a dev reload).
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(`${APP_ORIGIN}/`)) event.preventDefault();
+    if (url !== window.webContents.getURL()) event.preventDefault();
   });
 
   window.loadURL(`${APP_ORIGIN}/index.html${hash}`);
@@ -225,6 +228,13 @@ const createWindow = () => {
     }
     closing = true;
     window.webContents.send('close:ask');
+  });
+  // On macOS the app outlives its window, and so would an ffmpeg, a download or a claude run started from it.
+  window.on('closed', cleanup);
+  // A crashed renderer has stopped its run; nothing is left to keep the machine awake for.
+  window.webContents.on('render-process-gone', () => {
+    setWorking(false);
+    cleanup();
   });
 };
 
@@ -354,18 +364,25 @@ const requirePath = (value: unknown, channel: string): string => {
   return value;
 };
 
+/** A percentage for the window that asked; it may close before the work is done, and then nobody is told. */
+const reportTo =
+  (sender: Electron.WebContents, channel: string) =>
+  (percent: number): void => {
+    if (!sender.isDestroyed()) sender.send(channel, percent);
+  };
+
 // Both conversions stream their percentage back to the window that asked for them.
 ipcMain.handle('audio:extract', (event, filePath: unknown, from: unknown): Promise<Decoded> =>
   extractAudio(
     requirePath(filePath, 'audio:extract'),
-    (percent) => event.sender.send('audio:progress', percent),
+    reportTo(event.sender, 'audio:progress'),
     // Where a resumed run picks up; anything that is not a sane number decodes the file from its start.
     typeof from === 'number' && Number.isFinite(from) && from > 0 ? from : 0,
   ),
 );
 
 ipcMain.handle('audio:export', (event, filePath: unknown): Promise<ExportedAudio> =>
-  exportAudio(requirePath(filePath, 'audio:export'), (percent) => event.sender.send('audio:progress', percent)),
+  exportAudio(requirePath(filePath, 'audio:export'), reportTo(event.sender, 'audio:progress')),
 );
 
 const requireLanguage = (value: unknown, channel: string): string | null => {
@@ -389,10 +406,11 @@ const requireModel = (value: unknown, channel: string): ModelId => {
   return value as ModelId;
 };
 
-// The local engine (local.ts). Its download reports to the window that asked for it.
-ipcMain.handle('local:info', async () => ({ states: await localStates(), gpu: await localGpu() }));
+// The local engine (local.ts). Its download reports to the window that asked for it. A binding that fails to load
+// counts as no card here: the window still learns what is on disk, and `local:prepare` reports the real error.
+ipcMain.handle('local:info', async () => ({ states: await localStates(), gpu: await localGpu().catch(() => false) }));
 ipcMain.handle('local:prepare', (event, id: unknown): Promise<string> =>
-  prepareLocal(requireModel(id, 'local:prepare'), (percent) => event.sender.send('local:progress', percent)),
+  prepareLocal(requireModel(id, 'local:prepare'), reportTo(event.sender, 'local:progress')),
 );
 ipcMain.on('local:unload', () => {
   cancelPrepare();
@@ -690,6 +708,10 @@ app.on('ready', () => {
   }
 
   protocol.handle(APP_SCHEME, MAIN_WINDOW_VITE_DEV_SERVER_URL ? serveDev(MAIN_WINDOW_VITE_DEV_SERVER_URL) : serveBundle);
+  // Electron grants a page the microphone, the camera, the location and the rest unless told otherwise; the window
+  // needs none of them.
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
   discardStaleExports();
   if (cli === null) return createWindow();
 

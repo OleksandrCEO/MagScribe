@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { API_CHUNK_S, LOCAL_CHUNK_S, SAMPLE_RATE, splitAtSilence } from '@/pcm';
 import type { Segment } from '@/subtitles';
 
@@ -59,19 +58,5 @@ export const transcribeInPieces = async (
   return { text: texts.join(' '), segments };
 };
 
-/** `transcribeInPieces` for the window, with a stop: the piece in flight is dropped and no further one is sent. */
-export function useTranscribe() {
-  const stopped = useRef(false);
-
-  const transcribe = (local: boolean, audio: Float32Array, language: Language, handlers: RunHandlers) => {
-    stopped.current = false;
-    return transcribeInPieces(local, audio, language, handlers, () => stopped.current);
-  };
-
-  const stop = (local: boolean): void => {
-    stopped.current = true;
-    engine(local).stop();
-  };
-
-  return { transcribe, stop };
-}
+/** Drops the piece in flight on either engine; the run's `stopped` then says yes and it resolves with null. */
+export const stopPiece = (local: boolean): void => engine(local).stop();

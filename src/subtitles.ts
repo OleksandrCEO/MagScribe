@@ -145,22 +145,21 @@ export const withTexts = (cues: Cue[], texts: string[]): string =>
 
 /** What goes between the files of one run: a Markdown rule, in the text and in the .srt alike. */
 export const SEPARATOR = '-----';
-const SEPARATOR_LINE = /^[ \t]*-{3,}[ \t]*$/m;
+// A line of dashes as a block of its own, the way `joinParts` writes it: a blank line before, and one after (left to
+// the next part, so two rules in a row both match). A dashes line inside a cue is that cue's text.
+const SEPARATOR_LINE = /\r?\n[ \t]*\r?\n[ \t]*-{3,}[ \t]*(?=\r?\n[ \t]*\r?\n)/;
 
 /** One text out of the parts of a run, a rule between each two; one part comes back as it was, trimmed. */
 export const joinParts = (parts: string[]): string => parts.map((part) => part.trim()).join(`\n\n${SEPARATOR}\n\n`);
 
-/** The parts back out of a joined text or .srt: whatever a line of dashes divides. */
+/** The parts back out of a joined text or .srt: whatever a rule divides. */
 export const splitParts = (text: string): string[] => text.split(SEPARATOR_LINE);
 
 /** Whether the .srt holds more than one file: its timings start over after every rule. */
 export const hasParts = (text: string): boolean => SEPARATOR_LINE.test(text);
 
-/** The cues of every part of an .srt; one part for a single file. */
-export const srtParts = (srt: string): Cue[][] =>
-  splitParts(srt)
-    .map(srtCues)
-    .filter((part) => part.length > 0);
+/** The cues of every part of an .srt; one part for a single file. A file with no speech stays an empty part. */
+export const srtParts = (srt: string): Cue[][] => splitParts(srt).map(srtCues);
 
 /** `withTexts` over every part: the texts run on across the parts, and the rules are put back between them. */
 export const withPartTexts = (parts: Cue[][], texts: string[]): string => {

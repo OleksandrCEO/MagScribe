@@ -153,7 +153,9 @@ export const extractAudio = async (filePath: string, onProgress?: OnProgress, fr
   };
 };
 
-const EXPORT_PREFIX = 'magscribe-'; // what mkdtemp names the export folder, and what the cleanup looks for
+// What mkdtemp names the export folder, and what the cleanup looks for: narrow enough to miss anything else of
+// ours in temp (a `magscribe-result` link from a Nix build).
+const EXPORT_PREFIX = 'magscribe-export-';
 
 // Only one exported track lives at a time: a new export or quitting removes the previous one from temp.
 let lastExport: string | null = null;
@@ -179,7 +181,9 @@ export const discardStaleExports = (): void => {
     for (const entry of fs.readdirSync(temp)) {
       if (!entry.startsWith(EXPORT_PREFIX)) continue;
       const dir = path.join(temp, entry);
-      if (Date.now() - fs.statSync(dir).mtimeMs > 24 * 3600_000) fs.rmSync(dir, { recursive: true, force: true });
+      const stat = fs.lstatSync(dir); // a link is not a folder mkdtemp made, whatever it points at
+      const stale = stat.isDirectory() && Date.now() - stat.mtimeMs > 24 * 3600_000;
+      if (stale) fs.rmSync(dir, { recursive: true, force: true });
     }
   } catch {
     // an unreadable temp folder is not worth an error on startup; the leftovers just stay

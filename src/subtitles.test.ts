@@ -206,7 +206,7 @@ test('the parts of a run join with a rule and come apart at it, timings and all'
   assert.equal(hasParts(srt), true);
   assert.equal(hasParts(one), false);
   assert.equal(joinParts(['  only  ']), 'only');
-  assert.deepEqual(splitParts('a\n---\nb').map((part) => part.trim()), ['a', 'b']);
+  assert.deepEqual(splitParts('a\r\n\r\n---\r\n\r\nb').map((part) => part.trim()), ['a', 'b']);
 
   const parts = srtParts(srt);
   assert.deepEqual(parts.map((part) => part.length), [1, 2]);
@@ -224,4 +224,20 @@ test('mergeParts runs each file on from where the one before it ends', () => {
     { start: 0, end: 2, text: 'One' },
     { start: 15.5, end: 17.5, text: 'Two' },
   ]);
+});
+
+test('a line of dashes inside a cue is text, not a rule between files', () => {
+  const srt = '1\n00:00:00,000 --> 00:00:01,000\nHello\n---\nWorld\n\n2\n00:00:01,000 --> 00:00:02,000\n---\n';
+  assert.equal(hasParts(srt), false);
+  assert.equal(splitParts(srt).length, 1);
+  assert.deepEqual(srtParts(srt).map((part) => part.length), [2]);
+});
+
+test('a file with no speech keeps its place between the rules', () => {
+  const one = toSrt([{ start: 0, end: 1, text: 'One' }]);
+  const three = toSrt([{ start: 0, end: 1, text: 'Three' }]);
+  const srt = `${joinParts([one, toSrt([]), three])}\n`;
+  const parts = srtParts(srt);
+  assert.deepEqual(parts.map((part) => part.length), [1, 0, 1]);
+  assert.equal(withPartTexts(parts, ['Один', 'Три']), srt.replace('One', 'Один').replace('Three', 'Три'));
 });

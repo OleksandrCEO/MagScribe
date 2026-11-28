@@ -77,7 +77,7 @@ import {
 } from '@/subtitles';
 import { connectionLabel, type AiSettings, type SpeechEngine } from '@/api';
 import { useLocalModel } from '@/useLocalModel';
-import { useTranscribe, type Language } from '@/useTranscribe';
+import { stopPiece, transcribeInPieces, type Language } from '@/useTranscribe';
 import { cn } from 'cn';
 import { errorText } from '@/lib/utils';
 
@@ -282,7 +282,6 @@ export default function App() {
     allowModel,
     forgetModel,
   } = useLocalModel(engines?.speech === 'whisper');
-  const transcription = useTranscribe();
 
   // The language of the recording, not of the interface: three bare words, each with a tooltip of its own.
   const speech: { value: Language; label: string; title: string }[] = [
@@ -294,8 +293,9 @@ export default function App() {
   // dragenter/dragleave also fire for children, so count the nesting instead of toggling on every event.
   const dragDepth = useRef(0);
   const startedAt = useRef(0);
-  const stopped = useRef(false); // a cancelled ffmpeg rejects like a broken one; this tells the two apart
-  const aiStopped = useRef(false); // same for a stopped summary: its rejection is not a failure to report
+  // Every job takes a number and a stop moves it on. A cancelled ffmpeg or engine rejects like a broken one, and a
+  // stopped job may still answer after the next one has started: its number tells it the answer is not wanted.
+  const latestJob = useRef(0);
   const speechEngine = useRef<SpeechEngine>('whisper'); // which engine the current transcription runs on
   const covered = useRef(0); // seconds of audio the text already reaches, counted from the start of the file
   const fileIndex = useRef(0); // the file of the list the run is on
@@ -363,6 +363,9 @@ export default function App() {
       setElapsed(null);
       setAudio(null);
       setResumeAt(null);
+      // A click still waiting for the model was about the old file: it must not start on the new one.
+      setPending(false);
+      pendingFrom.current = undefined;
     }
     setSegments([]);
     setSubtitles('');
@@ -386,8 +389,7 @@ export default function App() {
       return;
     }
     // Subtitles of several files, as a run without «merge» saves them, come back apart at their rules.
-    const cueParts =
-      kind === 'subtitles' ? splitParts(content).map(fromSubtitles).filter((part) => part.length > 0) : [];
+    const cueParts = kind === 'subtitles' ? splitParts(content).map(fromSubtitles) : [];
     const text =
       kind === 'subtitles' ? joinParts(cueParts.map((part) => part.map((cue) => cue.text).join(' '))) : content.trim();
     if (text === '') {
@@ -469,22 +471,38 @@ export default function App() {
     toast.error(errorText(error));
   };
 
+  /** Hands out a job's number; the answer is whether a stop has come since. */
+  const beginJob = (): (() => boolean) => {
+    const mine = ++latestJob.current;
+    return () => latestJob.current !== mine;
+  };
+
   /** Stops whatever is running and keeps whatever it has already produced. */
   const stop = (): void => {
     setConfirming(false);
-    // A summary run has nothing to resume: cancel it and drop its answer.
+    latestJob.current += 1;
+    setJob(null);
+    // A summary run has nothing to resume: cancel it and drop its answer. A stopped translation keeps the finished
+    // languages and forgets the rest, so «Перекласти» offers them again.
     if (job?.kind === 'ai') {
-      aiStopped.current = true;
       window.api.cancelAi();
-      setJob(null);
+      setTranslations((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([, each]) => each.state === 'done' || each.state === 'failed'),
+        ),
+      );
       return;
     }
-    stopped.current = true;
     window.api.cancelAudio(); // kills ffmpeg if we are still converting
     // Either way the run in flight resolves with nothing: the piece in flight is dropped, the model stays loaded.
-    transcription.stop(speechEngine.current === 'whisper');
+    stopPiece(speechEngine.current === 'whisper');
 
-    setJob(null);
+    // Only a transcription has a place to pick up from: an export or a save stopped after a finished run would
+    // offer to «continue» from the end of the file and wipe the results for it.
+    if (job?.kind !== 'reading' && job?.kind !== 'transcribing') {
+      toast.info(s.toast.stopped);
+      return;
+    }
     // Several files pick up at the start of the one in flight: the files before it are done, and a part of one
     // would leave a hole in the subtitles. A single file picks up where its text got to.
     if (batch) {
@@ -540,11 +558,20 @@ export default function App() {
     // half an .srt is worse than none.
     const kept = from !== undefined && from.at > 0 ? `${transcript.trimEnd()} ` : '';
     const textOf = (finished: { text: string }[]): string =>
-      merged ? finished.map(({ text }) => text.trim()).join('\n\n') : joinParts(finished.map(({ text }) => text));
+      merged
+        ? finished
+            .map(({ text }) => text.trim())
+            .filter((text) => text !== '')
+            .join('\n\n')
+        : joinParts(finished.map(({ text }) => text));
     const step = (index: number): Step | undefined => (list.length > 1 ? { index, total: list.length } : undefined);
-    // A run that broke on one file of several keeps the files before it, and can pick up at the broken one.
+    // A run that broke on one file of several keeps the files before it, and can pick up at the broken one. A
+    // single file picks up where its text got to, as after a stop: a failed request need not cost the whole file.
     const keepDone = (index: number): void => {
-      if (list.length < 2) return;
+      if (list.length < 2) {
+        setResumeAt(covered.current > 0 ? { index: 0, at: covered.current } : null);
+        return;
+      }
       if (done.length > 0) {
         setTranscript(textOf(done));
         setRan(true);
@@ -552,7 +579,7 @@ export default function App() {
       setResumeAt({ index, at: 0 });
     };
 
-    stopped.current = false;
+    const stopped = beginJob();
     setPending(false);
     startedAt.current = Date.now();
     try {
@@ -567,17 +594,17 @@ export default function App() {
         } catch (error) {
           // A killed ffmpeg rejects like a broken one. With no ffmpeg at all, a failure here means the browser
           // could not read this particular file, and the answer to that is the same window as a missing binary.
-          if (!stopped.current) {
+          if (!stopped()) {
             if (ffmpegReady) failWith(error);
             else setNoFfmpeg(s.ffmpegDialog.cannotRead);
             keepDone(index);
           }
           return;
         }
-        if (stopped.current) return; // the stop caught up while ffmpeg was finishing
+        if (stopped()) return; // the stop caught up while ffmpeg was finishing
 
         setJob({ kind: 'transcribing', percent: 0, step: step(index) });
-        const result = await transcription.transcribe(engine === 'whisper', decoded.samples, language, {
+        const result = await transcribeInPieces(engine === 'whisper', decoded.samples, language, {
           onProgress: (percent, reached) => {
             setJob({ kind: 'transcribing', percent, step: step(index) });
             covered.current = at + reached;
@@ -608,7 +635,7 @@ export default function App() {
       failWith(error);
       keepDone(fileIndex.current);
     } finally {
-      setJob((current) => (current?.kind === 'reading' || current?.kind === 'transcribing' ? null : current));
+      if (!stopped()) setJob(null); // a stopped run's job is gone already, and the next run's is not its to clear
     }
   };
 
@@ -657,16 +684,16 @@ export default function App() {
     }
 
     clearResults();
-    stopped.current = false;
+    const stopped = beginJob();
     setJob({ kind: 'exporting', percent: 0 });
     try {
       const track = await window.api.exportAudio(file.path);
-      if (stopped.current) return; // stopped mid-encode: do not throw the window onto the audio screen
+      if (stopped()) return; // stopped mid-encode: do not throw the window onto the audio screen
       setAudio(track);
     } catch (error) {
-      if (!stopped.current) failWith(error);
+      if (!stopped()) failWith(error);
     } finally {
-      setJob((current) => (current?.kind === 'exporting' ? null : current));
+      if (!stopped()) setJob(null);
     }
   };
 
@@ -682,16 +709,16 @@ export default function App() {
       return;
     }
 
-    stopped.current = false;
+    const stopped = beginJob();
     setJob({ kind: 'saving', percent: 0 });
     try {
       const track = audio ?? (await window.api.exportAudio(file.path));
-      if (stopped.current) return; // stopped mid-encode: a save dialog nobody asked for is worse than nothing
+      if (stopped()) return; // stopped mid-encode: a save dialog nobody asked for is worse than nothing
       await save(window.api.saveAudio(track.path, `${baseName}.ogg`));
     } catch (error) {
-      if (!stopped.current) failWith(error);
+      if (!stopped()) failWith(error);
     } finally {
-      setJob((current) => (current?.kind === 'saving' ? null : current));
+      if (!stopped()) setJob(null);
     }
   };
 
@@ -710,22 +737,22 @@ export default function App() {
 
   // Both stages run on the summary engine in main: a summary of the plain text, chapters of the timed lines.
   const runAi = async (task: 'summary' | 'chapters'): Promise<void> => {
-    aiStopped.current = false;
+    const stopped = beginJob();
     setJob({ kind: 'ai', task });
     try {
       const text =
         task === 'summary'
           ? await window.api.summarize(transcript, prompts.summary)
           : await window.api.chapters(toTimedText(segments), prompts.chapters);
-      if (aiStopped.current) return; // stopped while the engine was writing: the answer is not wanted any more
+      if (stopped()) return; // stopped while the engine was writing: the answer is not wanted any more
       if (task === 'summary') setSummary(text);
       else setChapters(text);
       setView(task);
     } catch (error) {
-      if (aiStopped.current) return; // our own kill, not a failure
+      if (stopped()) return; // our own kill, not a failure
       failWith(error);
     } finally {
-      setJob((current) => (current?.kind === 'ai' ? null : current));
+      if (!stopped()) setJob(null);
     }
   };
 
@@ -747,13 +774,13 @@ export default function App() {
     const queue = [...codes];
     let finished = 0;
 
-    aiStopped.current = false;
+    const stopped = beginJob();
     const queued: Record<string, Translation> = Object.fromEntries(codes.map((code) => [code, { state: 'queued' }]));
     setTranslations((current) => ({ ...current, ...queued }));
     setJob({ kind: 'ai', task: 'translate', done: 0, total: codes.length });
 
     const worker = async (): Promise<void> => {
-      while (!aiStopped.current) {
+      while (!stopped()) {
         const code = queue.shift();
         if (code === undefined) return;
         setTranslations((current) => ({ ...current, [code]: { state: 'running' } }));
@@ -769,7 +796,7 @@ export default function App() {
         } catch (error) {
           result = { state: 'failed', error: errorText(error) };
         }
-        if (aiStopped.current) return; // stopped while the engine was writing: the answer is not wanted any more
+        if (stopped()) return; // stopped while the engine was writing: the answer is not wanted any more
         setTranslations((current) => ({ ...current, [code]: result }));
         finished += 1;
         setJob((current) => (current?.kind === 'ai' ? { ...current, done: finished } : current));
@@ -779,13 +806,7 @@ export default function App() {
     try {
       await Promise.all(Array.from({ length: Math.min(TRANSLATE_AT_ONCE, codes.length) }, worker));
     } finally {
-      // A stop leaves the finished languages and forgets the rest, so «Перекласти» offers them again.
-      setTranslations((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([, each]) => each.state === 'done' || each.state === 'failed'),
-        ),
-      );
-      setJob((current) => (current?.kind === 'ai' ? null : current));
+      if (!stopped()) setJob(null); // a stop has cleared the job and the unfinished languages itself
     }
   };
 

@@ -1,4 +1,6 @@
 import { execFile, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { app } from 'electron';
 import { aiSettings } from './aiSettings';
 import { chatRequest, readReply } from './api';
@@ -10,12 +12,27 @@ import { CHAPTERS_PROMPT, SUMMARY_PROMPT, TRANSLATE_PROMPT, type AiTask } from '
 // The transcript is whatever was in the recording, so it is untrusted text that ends up inside a prompt for an
 // agent that owns tools. Two cheap fences, neither of which costs the user anything:
 //
-// - cwd in the temp folder. `claude -p` loads the hooks from the working directory's .claude/settings.json and
-//   connects its .mcp.json servers, with no trust dialog — so the app must not hand it a real project folder,
-//   and it inherits Electron's cwd otherwise.
-// - the tools a summary has no business touching. (--bare would drop hooks and MCP wholesale, but it also
-//   stops reading the OAuth login and demands an API key, so it is not an option for a subscription user.)
-const FENCED_OFF = 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task';
+// - cwd in an empty folder of our own. `claude -p` loads the hooks from the working directory's
+//   .claude/settings.json and connects its .mcp.json servers, with no trust dialog, and reads CLAUDE.md there and
+//   in every folder above — so neither a real project folder nor the shared /tmp, where anyone can put them, will
+//   do. Under userData, 0700: only the user writes there. (On Windows an npm shim also looks for node.exe in the cwd
+//   first.)
+// - no tools at all: a summary only writes. `--tools=` is `--tools ""` (none) in the one spelling a Windows .cmd
+//   lets through (see `invocation`); `--strict-mcp-config` with no `--mcp-config` connects no MCP server, the
+//   user's own included; `--disable-slash-commands` drops the skills. The denylist stays as a second fence, the
+//   file readers in it: Read would otherwise reach ~/.aws as easily as the cwd. `--safe-mode` leaves out the
+//   user's plugins, hooks, agents and CLAUDE.md: they are made for coding sessions, and what a hook adds to the
+//   context would land next to the transcript. (--bare does the same, but it also stops reading the OAuth login
+//   and demands an API key — no option for a subscription; --safe-mode keeps the login.)
+const FENCED_OFF = 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent,Skill,Read,Glob,Grep';
+const CLAUDE_FENCE = [
+  '--safe-mode',
+  '--tools=',
+  '--strict-mcp-config',
+  '--disable-slash-commands',
+  '--disallowed-tools',
+  FENCED_OFF,
+];
 
 // The window runs one task at a time, but a translation is several runs of it at once (one per language).
 const children = new Set<ChildProcess>();
@@ -30,11 +47,18 @@ export const cancelAi = (): void => {
 // Constant arguments only, and the instruction travels on stdin ahead of the transcript: npm installs both CLIs
 // on Windows as a .cmd, which takes nothing from the outside on its command line (see `invocation`).
 // codex runs in its read-only sandbox, keeps no session on disk and does not insist on a git repository, which
-// the temp folder is not; its `-` reads the prompt from stdin.
+// its folder is not; its `-` reads the prompt from stdin.
 type Cli = 'claude' | 'codex';
 const CLI_ARGS: Record<Cli, string[]> = {
-  claude: ['-p', '--disallowed-tools', FENCED_OFF],
+  claude: ['-p', ...CLAUDE_FENCE],
   codex: ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '-'],
+};
+
+/** The cwd both CLIs run in, see FENCED_OFF. Created on the first run. */
+const cliHome = (): string => {
+  const home = path.join(app.getPath('userData'), 'cli');
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  return home;
 };
 
 /** Runs the `claude` or `codex` CLI over a transcript. Anything that goes wrong comes back as a readable message. */
@@ -51,7 +75,7 @@ const runCli = (cli: Cli, prompt: string, input: string): Promise<string> =>
     const run = execFile(
       file,
       args,
-      { cwd: app.getPath('temp'), maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim },
+      { cwd: cliHome(), maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim },
       (error, stdout, stderr) => {
         clearTimeout(timer);
         children.delete(run);
@@ -82,6 +106,8 @@ const runCli = (cli: Cli, prompt: string, input: string): Promise<string> =>
     }, TIMEOUT_MS.summary);
 
     children.add(run);
+    // A CLI that exits before reading it all (not logged in, stopped) breaks the pipe; the callback says why.
+    run.stdin?.on('error', () => undefined);
     run.stdin?.end(`${prompt}\n\n${input}`);
   });
 
