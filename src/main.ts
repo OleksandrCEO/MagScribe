@@ -41,6 +41,7 @@ import {
 import { MODEL_IDS, type ModelId } from './models';
 import { LINKS, type LinkId } from './links';
 import { loginShellPath } from './executables';
+import { AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, TEXT_EXTENSIONS, VIDEO_EXTENSIONS } from './formats';
 import { handleSquirrel } from './squirrel';
 
 // The window is served on a standard, secure scheme of its own rather than file://, so it has a real origin:
@@ -331,9 +332,10 @@ ipcMain.handle('file:select', async (): Promise<SelectedFile | null> => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
     properties: ['openFile'],
     filters: [
-      { name: t().filter.video, extensions: ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'mpg', 'mpeg', 'wmv'] },
-      { name: t().filter.audio, extensions: ['mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'wma'] },
-      { name: t().filter.all, extensions: ['*'] },
+      { name: t().filter.video, extensions: VIDEO_EXTENSIONS },
+      { name: t().filter.audio, extensions: AUDIO_EXTENSIONS },
+      { name: t().filter.subtitles, extensions: SUBTITLE_EXTENSIONS },
+      { name: t().filter.text, extensions: TEXT_EXTENSIONS },
     ],
   });
   if (canceled || filePaths.length === 0) return null;

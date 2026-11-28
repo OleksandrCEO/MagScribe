@@ -83,6 +83,28 @@ export const parseClock = (clock: string): number => {
 export const toTimedText = (segments: Segment[]): string =>
   segments.map(({ start, text }) => `[${timecode(start)}] ${text}`).join('\n');
 
+// `00:01:02,500` in an .srt, `00:01:02.500` or just `01:02.500` in a WebVTT file.
+const CUE_TIME = /(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})/;
+
+const seconds = (hours = '0', minutes: string, secs: string, fraction: string): number =>
+  Number(hours) * 3600 + Number(minutes) * 60 + Number(secs) + Number(fraction.padEnd(3, '0')) / 1000;
+
+/**
+ * An .srt or .vtt file as segments. A block without a timing line (the WEBVTT header, a NOTE) is skipped, and so
+ * is markup inside a cue (`<i>`, WebVTT's word timings): the segments feed the plain text and a fresh .srt.
+ */
+export const fromSubtitles = (file: string): Segment[] =>
+  file.split(/\r?\n[ \t]*\r?\n/).flatMap((block): Segment[] => {
+    const lines = block.trim().split(/\r?\n/);
+    const at = lines.findIndex((line) => CUE_TIME.test(line));
+    const match = at === -1 ? null : CUE_TIME.exec(lines[at]);
+    if (match === null) return [];
+    const text = lines.slice(at + 1).join(' ').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    if (text === '') return [];
+    const [, h1, m1, s1, f1, h2, m2, s2, f2] = match;
+    return [{ start: seconds(h1, m1, s1, f1), end: seconds(h2, m2, s2, f2), text }];
+  });
+
 /** One block of an .srt: its number and timing lines as they stand, and the text under them on one line. */
 export type Cue = { head: string; text: string };
 

@@ -25,7 +25,9 @@ import {
 } from '@/api';
 import { formatSize, LANG_NAMES, UI_LANGS, type Strings, type UiLang } from '@/i18n';
 import { MODEL_IDS, MODELS, type ModelId, type ModelState } from '@/models';
+import { kindOf } from '@/formats';
 import type { LinkId } from '@/links';
+import type { SelectedFile } from '@/preload';
 import { DEFAULT_PROMPTS, PROMPT_FIELDS, type AiTask, type Prompts } from '@/prompts';
 import { DEEPGRAM, LOCAL, SUMMARY_PROVIDERS, type Provider } from '@/providers';
 import { cn } from 'cn';
@@ -99,6 +101,35 @@ export const readTranslateLangs = (): string[] => {
 };
 
 export const writeTranslateLangs = (codes: string[]): void => writeSetting(TRANSLATE_KEY, JSON.stringify(codes));
+
+const HISTORY_KEY = 'history';
+export const HISTORY_MODES = ['on', 'off'] as const;
+export const HISTORY_MODE_KEY = 'history.mode';
+const HISTORY_SIZE = 5;
+
+const isSelectedFile = (value: unknown): value is SelectedFile => {
+  if (typeof value !== 'object' || value === null) return false;
+  const { path, name, size } = value as Record<string, unknown>;
+  return typeof path === 'string' && typeof name === 'string' && typeof size === 'number';
+};
+
+/** The files «Транскрибувати» was pressed on, newest first. Only what was asked for, not what was dropped. */
+export const readHistory = (): SelectedFile[] => {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]');
+    // An entry from before the format check could be anything; it would only be refused on a click.
+    if (!Array.isArray(saved)) return [];
+    return saved.filter((entry) => isSelectedFile(entry) && kindOf(entry.name) !== null).slice(0, HISTORY_SIZE);
+  } catch {
+    return [];
+  }
+};
+
+/** The file on top of the history, once: a second run of the same path moves it up instead of adding a row. */
+export const withRecent = (history: SelectedFile[], file: SelectedFile): SelectedFile[] =>
+  [file, ...history.filter(({ path }) => path !== file.path)].slice(0, HISTORY_SIZE);
+
+export const writeHistory = (files: SelectedFile[]): void => writeSetting(HISTORY_KEY, JSON.stringify(files));
 
 /** «Німецька», «German»: the language's name in the interface's language, from the browser's own data. */
 export const languageName = (code: string, lang: UiLang): string => {
@@ -824,6 +855,8 @@ type SettingsProps = {
   onTranslateMode: (mode: TranslateMode) => void;
   translateLangs: string[];
   onTranslateLangs: (codes: string[]) => void;
+  keepHistory: boolean;
+  onKeepHistory: (keep: boolean) => void;
   onClose: () => void;
 };
 
@@ -845,6 +878,8 @@ export function SettingsDialog({
   onTranslateMode,
   translateLangs,
   onTranslateLangs,
+  keepHistory,
+  onKeepHistory,
   onClose,
 }: SettingsProps) {
   // Sorted by the name the reader sees, which is a different order in each interface language.
@@ -984,6 +1019,18 @@ export function SettingsDialog({
             </div>
           }
         />
+
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-[13px] font-medium">{s.settings.recent}</span>
+            <Choice
+              value={keepHistory ? 'on' : 'off'}
+              options={HISTORY_MODES.map((value) => ({ value, label: s.settings.recentModes[value] }))}
+              onChange={(value) => onKeepHistory(value === 'on')}
+            />
+          </div>
+          <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.recentHint}</p>
+        </div>
       </div>
     </Modal>
   );

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   fromNumbered,
+  fromSubtitles,
   numberedLines,
   parseClock,
   srtCues,
@@ -171,4 +172,15 @@ test('a reply that lost, merged or added a line is refused', () => {
   assert.equal(fromNumbered('1. Hello\n3. You', 2), null);
   assert.equal(fromNumbered('1. Hello\n2. You\n3. Extra', 2), null);
   assert.deepEqual(fromNumbered('Here you go:\n1. 3. item\n2. You', 2), ['3. item', 'You']);
+});
+
+test('fromSubtitles reads .srt and WebVTT timings and drops the markup', () => {
+  const srt = '1\r\n00:00:01,500 --> 00:00:03,000\r\n<i>Hello</i>\r\nthere\r\n\r\n2\r\n01:02:03,040 --> 01:02:04,000\r\nBye\r\n';
+  assert.deepEqual(fromSubtitles(srt), [
+    { start: 1.5, end: 3, text: 'Hello there' },
+    { start: 3723.04, end: 3724, text: 'Bye' },
+  ]);
+  const vtt = 'WEBVTT\n\nNOTE made by hand\n\n00:05.000 --> 00:06.5 align:start\nOne <00:05.500><c>two</c>\n';
+  assert.deepEqual(fromSubtitles(vtt), [{ start: 5, end: 6.5, text: 'One two' }]);
+  assert.deepEqual(fromSubtitles('not subtitles at all'), []);
 });

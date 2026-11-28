@@ -1,7 +1,7 @@
 {
   "name": "magscribe",
   "productName": "magscribe",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Desktop app that transcribes video and audio: text, .srt subtitles and chapter timecodes",
   "main": ".vite/build/main.cjs",
   "private": true,

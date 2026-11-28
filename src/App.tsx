@@ -39,20 +39,27 @@ import {
   SettingsDialog,
   SetupDialog,
   SETUP_KEY,
+  HISTORY_MODE_KEY,
+  HISTORY_MODES,
+  readHistory,
   readPrompts,
   readSetting,
   readTranslateLangs,
   TRANSLATE_LANGS,
   TRANSLATE_MODE_KEY,
   TRANSLATE_MODES,
+  withRecent,
+  writeHistory,
   writePrompts,
   writeSetting,
   writeTranslateLangs,
   type TranslateMode,
 } from '@/settings';
 import { decodeInBrowser, SAMPLE_RATE } from '@/pcm';
+import { kindOf } from '@/formats';
 import {
   fromNumbered,
+  fromSubtitles,
   numberedLines,
   srtCues,
   timecode,
@@ -173,6 +180,23 @@ const StatusLink = ({ label, onClick }: { label: string; onClick: () => void }) 
   </button>
 );
 
+/** A grey ×, white under the pointer, shown only while the pointer is on its row (the row carries `group`). */
+const HoverClose = ({ label, className, onClick }: { label: string; className?: string; onClick: () => void }) => (
+  <button
+    type="button"
+    aria-label={label}
+    title={label}
+    className={cn(
+      'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0',
+      'transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100',
+      className,
+    )}
+    onClick={onClick}
+  >
+    <XIcon className="size-3.5" />
+  </button>
+);
+
 /**
  * What the window is busy with — one at a time, and never two at once, which is what makes this a union and
  * not the six booleans it used to be. Everything downstream reads it: the block above the pill, the stop
@@ -192,6 +216,9 @@ type Bar = { label: string; value?: number };
 
 export default function App() {
   const [file, setFile] = useState<SelectedFile | null>(null);
+  const [fresh, setFresh] = useState(false); // picked and not run yet: a run sent back here shows no file card
+  const [keepHistory, setKeepHistory] = useState(() => readSetting(HISTORY_MODE_KEY, HISTORY_MODES, 'on') === 'on');
+  const [history, setHistory] = useState<SelectedFile[]>(readHistory); // files a run was asked for, newest first
   const [dragging, setDragging] = useState(false);
   // Dark by default: this is a window people leave open through a long run, and the system's choice is one click away.
   const [theme, setTheme] = useState<Theme>(() => readSetting(THEME_KEY, THEME_VALUES, 'dark'));
@@ -341,8 +368,52 @@ export default function App() {
     setView('transcript');
   };
 
-  const pickFile = (picked: SelectedFile): void => {
+  /**
+   * Subtitles or plain text: no engine, the file is the result. Subtitles open on their own screen with the text
+   * a crumb away, rebuilt as a clean .srt (a .vtt included), so the translation reads them like a run's own.
+   */
+  const openDocument = async (picked: SelectedFile, kind: 'subtitles' | 'text'): Promise<void> => {
+    let content: string;
+    try {
+      content = new TextDecoder().decode(await window.api.readBytes(picked.path));
+    } catch (error) {
+      failWith(error);
+      return;
+    }
+    const cues = kind === 'subtitles' ? fromSubtitles(content) : [];
+    const text = kind === 'subtitles' ? cues.map((cue) => cue.text).join(' ') : content.trim();
+    if (text === '') {
+      toast.error(kind === 'subtitles' ? s.error.noCues : s.error.emptyText);
+      return;
+    }
+
     setFile(picked);
+    setFresh(false);
+    clearResults();
+    setTranscript(text);
+    setRan(true);
+    setSegments(cues);
+    setSubtitles(kind === 'subtitles' ? toSrt(cues) : '');
+    if (kind === 'subtitles') {
+      setView('subtitles');
+      setLanguage(null); // the file's language is unknown: «Авто» skips no language when translating
+    }
+    if (keepHistory) remember(withRecent(history, picked));
+  };
+
+  // Every way in (a drop, the dialog, the history) comes through here, so this is the one format check.
+  const pickFile = (picked: SelectedFile): void => {
+    const kind = kindOf(picked.name);
+    if (kind === null) {
+      toast.error(s.toast.unsupported(picked.name));
+      return;
+    }
+    if (kind !== 'media') {
+      void openDocument(picked, kind);
+      return;
+    }
+    setFile(picked);
+    setFresh(true);
     clearResults();
   };
 
@@ -364,6 +435,18 @@ export default function App() {
   const chooseFile = async (): Promise<void> => {
     const chosen = await window.api.selectFile();
     if (chosen) pickFile(chosen);
+  };
+
+  const remember = (files: SelectedFile[]): void => {
+    setHistory(files);
+    writeHistory(files);
+  };
+
+  /** Off also empties the list: what is not kept is not shown either. */
+  const switchHistory = (keep: boolean): void => {
+    setKeepHistory(keep);
+    writeSetting(HISTORY_MODE_KEY, keep ? 'on' : 'off');
+    if (!keep) remember([]);
   };
 
   const failWith = (error: unknown): void => {
@@ -394,6 +477,7 @@ export default function App() {
 
   const baseName = file ? file.name.replace(/\.[^.]+$/, '') : '';
   const extension = file?.name.split('.').pop() ?? '';
+  const hasTrack = file !== null && kindOf(file.name) === 'media'; // subtitles and text have no sound to save
 
   /** `from` resumes a stopped run at that second of the file, keeping the text it already produced. */
   /**
@@ -473,6 +557,8 @@ export default function App() {
   /** Starts the run, or arranges for it: the model may still be loading, or not be downloaded at all yet. */
   const startOrWait = (from?: number): void => {
     pendingFrom.current = from;
+    if (file && keepHistory) remember(withRecent(history, file));
+    setFresh(false);
     if (viaApi || device) {
       void startTranscription(from, viaApi ? 'api' : 'whisper');
       return;
@@ -798,6 +884,8 @@ export default function App() {
             ]
           : [];
 
+  const showCard = file !== null && fresh; // the history steps aside while the card shows the picked file
+
   const dropZone: ReactNode = (
     <div className="flex w-120 max-w-full flex-col gap-3.5">
       <div
@@ -819,15 +907,46 @@ export default function App() {
         </Button>
       </div>
 
-      {file && stage === 'pick' && (
-        <div className="flex items-center gap-3 rounded-[10px] border bg-background px-3 py-2.5" title={file.path}>
+      {showCard && (
+        <div
+          className="group flex items-center gap-3 rounded-[10px] border bg-background px-3 py-2.5"
+          title={file.path}
+        >
           <FileVideoIcon className="size-4.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-          <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="truncate text-[13.5px] font-medium">{file.name}</span>
             <span className="text-xs text-muted-foreground">{formatSize(file.size, s)}</span>
           </div>
+          <HoverClose label={s.ui.unpick} onClick={startOver} />
         </div>
       )}
+    </div>
+  );
+
+  // The files a run was asked for, in the space between the drop zone and the pill.
+  const recent: ReactNode = history.length > 0 && !showCard && (
+    <div className="flex flex-col gap-1">
+      <span className="px-3 text-[11.5px] text-muted-foreground/70">{s.ui.recent}</span>
+      {history.map((entry) => (
+        <div key={entry.path} className="group flex items-center rounded-lg transition-colors hover:bg-muted/60">
+          <button
+            type="button"
+            title={entry.path}
+            className={cn(
+              'min-w-0 flex-1 truncate px-3 py-1.5 text-left text-[13px] group-hover:text-foreground',
+              entry.path === file?.path ? 'text-foreground' : 'text-muted-foreground',
+            )}
+            onClick={() => pickFile(entry)}
+          >
+            {entry.name}
+          </button>
+          <HoverClose
+            label={s.ui.forget}
+            className="mr-1.5"
+            onClick={() => remember(history.filter(({ path }) => path !== entry.path))}
+          />
+        </div>
+      ))}
     </div>
   );
 
@@ -908,7 +1027,12 @@ export default function App() {
       onDrop={handleDrop}
     >
       {stage === 'pick' ? (
-        <div className="absolute inset-0 flex items-center justify-center pb-15">{dropZone}</div>
+        // Two equal halves around the zone keep it in the middle; the history sits in the lower one, above the pill.
+        <div className="absolute inset-0 flex flex-col items-center px-6 pb-15">
+          <div className="flex-1" />
+          {dropZone}
+          <div className="flex w-120 max-w-full flex-1 flex-col justify-center pt-7 pb-15">{recent}</div>
+        </div>
       ) : (
         // The text scrolls inside its own panel: the top bar, the pill and the progress block stay put.
         <div className={cn('absolute inset-0 flex flex-col px-6 pt-22', bar ? 'pb-33' : 'pb-24')}>
@@ -918,7 +1042,7 @@ export default function App() {
                 {baseName}
               </h1>
               {/* The export screen has its own save button; everywhere else the track hides behind this one. */}
-              {stage !== 'audio' && (
+              {stage !== 'audio' && hasTrack && (
                 <TooltipProvider delay={350}>
                   <Tooltip>
                     <TooltipTrigger
@@ -1411,6 +1535,8 @@ export default function App() {
         onTranslateMode={setTranslateMode}
         translateLangs={translateLangs}
         onTranslateLangs={setTranslateLangs}
+        keepHistory={keepHistory}
+        onKeepHistory={switchHistory}
         onClose={() => setDialog(null)}
       />
       <AboutDialog

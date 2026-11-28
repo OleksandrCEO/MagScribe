@@ -46,8 +46,11 @@ const uk = {
     cancelDownload: 'Скасувати завантаження',
     retry: 'Спробувати ще раз',
     dropTitle: 'Перетягни відео або аудіо',
-    dropHint: 'MP4, MKV, MOV, MP3, WAV та інші',
+    dropHint: 'MP4, MKV, MOV, MP3, WAV, SRT, TXT та інші',
     dropPick: 'Вибрати файл',
+    recent: 'Нещодавні',
+    forget: 'Прибрати з історії',
+    unpick: 'Прибрати файл',
     saveTrack: 'Зберегти аудіодоріжку .ogg',
     downloadModel: 'Завантажити модель',
     audioReady: 'Аудіодоріжку витягнуто. Збережи її або запусти транскрибацію.',
@@ -97,6 +100,7 @@ const uk = {
 
   toast: {
     copied: 'Скопійовано',
+    unsupported: (name: string): string => `${name} — такий формат не підтримується`,
     clipboardRefused: 'Буфер обміну не прийняв текст',
     saved: 'Збережено',
     savedFiles: (n: number): string => `Збережено: ${n} ${plural(n, 'файл', 'файли', 'файлів')}`,
@@ -272,6 +276,9 @@ const uk = {
     },
     translate: 'Переклад субтитрів',
     translateModes: { off: 'Вимкнено', all: 'Усі мови', pick: 'Вибрати' },
+    recent: 'Нещодавні файли',
+    recentModes: { on: 'Зберігати', off: 'Вимкнено' },
+    recentHint: 'Файли, які транскрибували, під зоною перетягування. Вимкнення очищає список.',
     translateHint:
       'Кнопка «Перекласти» на екрані субтитрів перекладає на кожну мову окремим запитом. Мову розпізнавання ' +
       '(UK чи EN) пропускає.',
@@ -300,7 +307,7 @@ const uk = {
   },
 
   /** Names in the system's own open dialog. */
-  filter: { video: 'Відео', audio: 'Аудіо', all: 'Усі файли' },
+  filter: { video: 'Відео', audio: 'Аудіо', subtitles: 'Субтитри', text: 'Текст' },
 
   error: {
     ffmpegMissing: 'Не знайдено ffmpeg. Встанови його — без нього не вийде ні прочитати звук, ні зберегти аудіо.',
@@ -315,6 +322,8 @@ const uk = {
     },
     replyTooBig: 'Відповідь не вмістилася у 8 МБ',
     translationBroken: 'Модель повернула не всі репліки — спробуйте ще раз',
+    noCues: 'У файлі немає жодної репліки з таймкодом',
+    emptyText: 'Файл порожній',
     cliTimeout: (cli: string, seconds: number): string => `${cli} не вклався у ${seconds} секунд`,
     summaryOff: 'Конспект вимкнено в налаштуваннях.',
     apiBadUrl: 'Адреса API має починатися з https:// (http:// — лише для localhost) і бути без логіна та параметрів.',
@@ -376,8 +385,11 @@ const en: typeof uk = {
     cancelDownload: 'Cancel the download',
     retry: 'Try again',
     dropTitle: 'Drop a video or an audio file',
-    dropHint: 'MP4, MKV, MOV, MP3, WAV and others',
+    dropHint: 'MP4, MKV, MOV, MP3, WAV, SRT, TXT and others',
     dropPick: 'Choose a file',
+    recent: 'Recent',
+    forget: 'Remove from history',
+    unpick: 'Remove the file',
     saveTrack: 'Save the audio track as .ogg',
     downloadModel: 'Download the model',
     audioReady: 'The audio track is out. Save it, or start the transcription.',
@@ -426,6 +438,7 @@ const en: typeof uk = {
 
   toast: {
     copied: 'Copied',
+    unsupported: (name: string): string => `${name} — this format is not supported`,
     clipboardRefused: 'The clipboard refused the text',
     saved: 'Saved',
     savedFiles: (n: number): string => `Saved: ${n} file${n === 1 ? '' : 's'}`,
@@ -594,6 +607,9 @@ const en: typeof uk = {
     },
     translate: 'Subtitle translation',
     translateModes: { off: 'Off', all: 'All languages', pick: 'Choose' },
+    recent: 'Recent files',
+    recentModes: { on: 'Keep', off: 'Off' },
+    recentHint: 'The files you transcribed, under the drop zone. Turning it off clears the list.',
     translateHint:
       'The “Translate” button on the subtitles screen translates into each language in a request of its own. ' +
       'The speech language (UK or EN) is skipped.',
@@ -618,7 +634,7 @@ const en: typeof uk = {
     license: 'MagScribe licence (MIT)',
   },
 
-  filter: { video: 'Video', audio: 'Audio', all: 'All files' },
+  filter: { video: 'Video', audio: 'Audio', subtitles: 'Subtitles', text: 'Text' },
 
   error: {
     ffmpegMissing: 'ffmpeg was not found. Install it — without it the sound cannot be read, nor the audio saved.',
@@ -633,6 +649,8 @@ const en: typeof uk = {
     },
     replyTooBig: 'The answer did not fit into 8 MB',
     translationBroken: 'The model did not return every cue — try again',
+    noCues: 'The file holds no timed cues',
+    emptyText: 'The file is empty',
     cliTimeout: (cli: string, seconds: number): string => `${cli} did not finish within ${seconds} seconds`,
     summaryOff: 'The summary is switched off in the settings.',
     apiBadUrl: 'The API address must start with https:// (http:// only for localhost), with no login or parameters.',
