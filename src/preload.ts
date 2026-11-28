@@ -8,6 +8,8 @@ import type { Segment } from './subtitles';
 
 export type SelectedFile = { path: string; name: string; size: number };
 export type ExportedAudio = { path: string; size: number }; // an OGG/Opus file in the temp folder, see audio.ts
+// A file's sound for the engine, and how long the file itself runs, in seconds — what a merged run shifts by.
+export type Decoded = { samples: Float32Array; duration: number };
 export type Theme = 'light' | 'dark' | 'system';
 
 // Every `on*` below hands back its own remover: production mounts once, but HMR in dev would otherwise
@@ -21,12 +23,12 @@ const subscribe = (channel: string, relay: (event: IpcRendererEvent, ...args: un
 
 // The only bridge between the renderer and the system. Keep it to what the UI actually needs.
 const api = {
-  selectFile: (): Promise<SelectedFile | null> => ipcRenderer.invoke('file:select'),
+  selectFiles: (): Promise<SelectedFile[]> => ipcRenderer.invoke('file:select'),
   // Modern Electron strips File.path; this is the only way to learn where a dropped file lives.
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   // Media into samples for either engine. `from` lets a stopped run resume: ffmpeg seeks there and decodes only
   // what is left.
-  extractAudio: (filePath: string, from?: number): Promise<Float32Array> =>
+  extractAudio: (filePath: string, from?: number): Promise<Decoded> =>
     ipcRenderer.invoke('audio:extract', filePath, from),
   exportAudio: (filePath: string): Promise<ExportedAudio> => ipcRenderer.invoke('audio:export', filePath),
   // Kills the ffmpeg behind the current extract or export; safe to call when there is none.

@@ -113,23 +113,33 @@ const isSelectedFile = (value: unknown): value is SelectedFile => {
   return typeof path === 'string' && typeof name === 'string' && typeof size === 'number';
 };
 
-/** The files «Транскрибувати» was pressed on, newest first. Only what was asked for, not what was dropped. */
-export const readHistory = (): SelectedFile[] => {
+/** One entry of the history: the files of one run, in their order; a single file is a list of one. */
+export type HistoryEntry = SelectedFile[];
+
+/** What tells two entries apart: the same files in the same order are the same entry. */
+export const entryKey = (files: SelectedFile[]): string => files.map(({ path }) => path).join('\n');
+
+/** The runs «Транскрибувати» was pressed on, newest first. Only what was asked for, not what was dropped. */
+export const readHistory = (): HistoryEntry[] => {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]');
-    // An entry from before the format check could be anything; it would only be refused on a click.
     if (!Array.isArray(saved)) return [];
-    return saved.filter((entry) => isSelectedFile(entry) && kindOf(entry.name) !== null).slice(0, HISTORY_SIZE);
+    // A single file stored before batches were a thing is a run of one. A file from before the format check could
+    // be anything; it would only be refused on a click.
+    return saved
+      .map((entry: unknown) => (Array.isArray(entry) ? entry : [entry]))
+      .filter((files) => files.length > 0 && files.every((file) => isSelectedFile(file) && kindOf(file.name) !== null))
+      .slice(0, HISTORY_SIZE);
   } catch {
     return [];
   }
 };
 
-/** The file on top of the history, once: a second run of the same path moves it up instead of adding a row. */
-export const withRecent = (history: SelectedFile[], file: SelectedFile): SelectedFile[] =>
-  [file, ...history.filter(({ path }) => path !== file.path)].slice(0, HISTORY_SIZE);
+/** The run on top of the history, once: the same files again move their entry up instead of adding a row. */
+export const withRecent = (history: HistoryEntry[], files: SelectedFile[]): HistoryEntry[] =>
+  [files, ...history.filter((entry) => entryKey(entry) !== entryKey(files))].slice(0, HISTORY_SIZE);
 
-export const writeHistory = (files: SelectedFile[]): void => writeSetting(HISTORY_KEY, JSON.stringify(files));
+export const writeHistory = (entries: HistoryEntry[]): void => writeSetting(HISTORY_KEY, JSON.stringify(entries));
 
 /** «Німецька», «German»: the language's name in the interface's language, from the browser's own data. */
 export const languageName = (code: string, lang: UiLang): string => {

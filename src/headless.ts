@@ -42,8 +42,8 @@ const run = async (): Promise<void> => {
   }
 
   window.api.onAudioProgress(percentLog(s.cli.reading));
-  const audio = await window.api.extractAudio(file);
-  const result = await transcribeInPieces(local, audio, language, {
+  const { samples } = await window.api.extractAudio(file);
+  const result = await transcribeInPieces(local, samples, language, {
     onProgress: percentLog(s.cli.transcribing),
     onPartial: () => undefined,
   });

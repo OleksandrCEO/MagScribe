@@ -3,7 +3,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { ExportedAudio } from './preload';
+import type { Decoded, ExportedAudio } from './preload';
 import { t } from './i18n';
 import { BYTES_PER_SECOND, fitsInMemory, SAMPLE_RATE } from './pcm';
 import { parseClock } from './subtitles';
@@ -117,7 +117,8 @@ const runFfmpeg = (
  */
 const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1);
 
-export const extractAudio = async (filePath: string, onProgress?: OnProgress, from = 0): Promise<Float32Array> => {
+export const extractAudio = async (filePath: string, onProgress?: OnProgress, from = 0): Promise<Decoded> => {
+  let duration = 0; // the container's own length, as ffmpeg's banner gives it
   // ponytail: the whole track is buffered in RAM (~230 MB per hour); stream it to disk if long files start to hurt
   const chunks: Buffer[] = [];
   // -vn: video streams would only slow the decode down. -ss ahead of -i seeks on the input, which is the fast one,
@@ -133,6 +134,7 @@ export const extractAudio = async (filePath: string, onProgress?: OnProgress, fr
     // ffmpeg reports the length of the whole file even when seeking past part of it, so a resumed run is
     // measured by what is actually left to decode.
     (seconds) => {
+      duration = seconds;
       const left = Math.max(0, seconds - from);
       if (fitsInMemory(left, os.freemem())) return null;
       return t().error.tooLongForMemory(gb(left * BYTES_PER_SECOND * 2), gb(os.freemem()));
@@ -144,7 +146,11 @@ export const extractAudio = async (filePath: string, onProgress?: OnProgress, fr
   if (samples === 0) throw new Error(t().error.noAudioTrack);
 
   // Buffer.concat may hand back a view into a larger pool, so respect byteOffset instead of assuming 0.
-  return new Float32Array(pcm.buffer, pcm.byteOffset, samples);
+  // Without a `Duration:` line the decoded sound is the best measure there is.
+  return {
+    samples: new Float32Array(pcm.buffer, pcm.byteOffset, samples),
+    duration: duration || samples / SAMPLE_RATE,
+  };
 };
 
 const EXPORT_PREFIX = 'magscribe-'; // what mkdtemp names the export folder, and what the cleanup looks for

@@ -142,3 +142,41 @@ export const fromNumbered = (reply: string, count: number): string[] | null => {
 /** The same cues, the same timings, other words. */
 export const withTexts = (cues: Cue[], texts: string[]): string =>
   `${cues.map(({ head }, index) => `${head}\n${texts[index]}`).join('\n\n')}\n`;
+
+/** What goes between the files of one run: a Markdown rule, in the text and in the .srt alike. */
+export const SEPARATOR = '-----';
+const SEPARATOR_LINE = /^[ \t]*-{3,}[ \t]*$/m;
+
+/** One text out of the parts of a run, a rule between each two; one part comes back as it was, trimmed. */
+export const joinParts = (parts: string[]): string => parts.map((part) => part.trim()).join(`\n\n${SEPARATOR}\n\n`);
+
+/** The parts back out of a joined text or .srt: whatever a line of dashes divides. */
+export const splitParts = (text: string): string[] => text.split(SEPARATOR_LINE);
+
+/** Whether the .srt holds more than one file: its timings start over after every rule. */
+export const hasParts = (text: string): boolean => SEPARATOR_LINE.test(text);
+
+/** The cues of every part of an .srt; one part for a single file. */
+export const srtParts = (srt: string): Cue[][] =>
+  splitParts(srt)
+    .map(srtCues)
+    .filter((part) => part.length > 0);
+
+/** `withTexts` over every part: the texts run on across the parts, and the rules are put back between them. */
+export const withPartTexts = (parts: Cue[][], texts: string[]): string => {
+  let at = 0;
+  return `${joinParts(parts.map((part) => withTexts(part, texts.slice(at, (at += part.length)))))}\n`;
+};
+
+/**
+ * The segments of several files as one recording: each file's timings move on by how long the files before it run,
+ * so the subtitles of the second start where the first one ends.
+ */
+export const mergeParts = (parts: { segments: Segment[]; duration: number }[]): Segment[] => {
+  let offset = 0;
+  return parts.flatMap(({ segments, duration }) => {
+    const at = offset;
+    offset += duration;
+    return segments.map((segment) => ({ ...segment, start: segment.start + at, end: segment.end + at }));
+  });
+};

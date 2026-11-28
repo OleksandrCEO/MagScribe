@@ -18,7 +18,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ExportedAudio, SelectedFile } from './preload';
+import type { Decoded, ExportedAudio, SelectedFile } from './preload';
 import { parseCli, renderOutput, USAGE, type CliJob } from './cli';
 import { cancelFfmpeg, discardExport, discardStaleExports, exportAudio, extractAudio, ffmpegBinary, isExport } from './audio';
 import { pickUiLang, setUiLang, t, UI_LANGS, type UiLang } from './i18n';
@@ -328,9 +328,10 @@ const serveDev =
   };
 
 // The renderer never touches the filesystem: it gets a path only from this native dialog.
-ipcMain.handle('file:select', async (): Promise<SelectedFile | null> => {
+// Several at once, in the order the dialog hands them over; the window's list puts them in any other.
+ipcMain.handle('file:select', async (): Promise<SelectedFile[]> => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
-    properties: ['openFile'],
+    properties: ['openFile', 'multiSelections'],
     filters: [
       { name: t().filter.video, extensions: VIDEO_EXTENSIONS },
       { name: t().filter.audio, extensions: AUDIO_EXTENSIONS },
@@ -338,11 +339,14 @@ ipcMain.handle('file:select', async (): Promise<SelectedFile | null> => {
       { name: t().filter.text, extensions: TEXT_EXTENSIONS },
     ],
   });
-  if (canceled || filePaths.length === 0) return null;
-
-  const [filePath] = filePaths;
-  const { size } = await fs.promises.stat(filePath);
-  return { path: filePath, name: path.basename(filePath), size };
+  if (canceled) return [];
+  return Promise.all(
+    filePaths.map(async (filePath) => ({
+      path: filePath,
+      name: path.basename(filePath),
+      size: (await fs.promises.stat(filePath)).size,
+    })),
+  );
 });
 
 const requirePath = (value: unknown, channel: string): string => {
@@ -351,7 +355,7 @@ const requirePath = (value: unknown, channel: string): string => {
 };
 
 // Both conversions stream their percentage back to the window that asked for them.
-ipcMain.handle('audio:extract', (event, filePath: unknown, from: unknown): Promise<Float32Array> =>
+ipcMain.handle('audio:extract', (event, filePath: unknown, from: unknown): Promise<Decoded> =>
   extractAudio(
     requirePath(filePath, 'audio:extract'),
     (percent) => event.sender.send('audio:progress', percent),

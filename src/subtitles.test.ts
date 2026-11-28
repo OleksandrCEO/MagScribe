@@ -3,6 +3,12 @@ import { test } from 'node:test';
 import {
   fromNumbered,
   fromSubtitles,
+  hasParts,
+  joinParts,
+  mergeParts,
+  splitParts,
+  srtParts,
+  withPartTexts,
   numberedLines,
   parseClock,
   srtCues,
@@ -183,4 +189,39 @@ test('fromSubtitles reads .srt and WebVTT timings and drops the markup', () => {
   const vtt = 'WEBVTT\n\nNOTE made by hand\n\n00:05.000 --> 00:06.5 align:start\nOne <00:05.500><c>two</c>\n';
   assert.deepEqual(fromSubtitles(vtt), [{ start: 5, end: 6.5, text: 'One two' }]);
   assert.deepEqual(fromSubtitles('not subtitles at all'), []);
+});
+
+test('the parts of a run join with a rule and come apart at it, timings and all', () => {
+  const one = toSrt([{ start: 0, end: 1, text: 'One' }]);
+  const two = toSrt([
+    { start: 0, end: 2, text: 'Two' },
+    { start: 2, end: 3, text: 'Three' },
+  ]);
+  const srt = `${joinParts([one, two])}\n`;
+  assert.equal(
+    srt,
+    '1\n00:00:00,000 --> 00:00:01,000\nOne\n\n-----\n\n' +
+      '1\n00:00:00,000 --> 00:00:02,000\nTwo\n\n2\n00:00:02,000 --> 00:00:03,000\nThree\n',
+  );
+  assert.equal(hasParts(srt), true);
+  assert.equal(hasParts(one), false);
+  assert.equal(joinParts(['  only  ']), 'only');
+  assert.deepEqual(splitParts('a\n---\nb').map((part) => part.trim()), ['a', 'b']);
+
+  const parts = srtParts(srt);
+  assert.deepEqual(parts.map((part) => part.length), [1, 2]);
+  const translated = srt.replace('One', 'Один').replace('Two', 'Два').replace('Three', 'Три');
+  assert.equal(withPartTexts(parts, ['Один', 'Два', 'Три']), translated);
+});
+
+test('mergeParts runs each file on from where the one before it ends', () => {
+  const merged = mergeParts([
+    { segments: [{ start: 0, end: 2, text: 'One' }], duration: 10.5 },
+    { segments: [], duration: 4 }, // a file with no speech still takes its time
+    { segments: [{ start: 1, end: 3, text: 'Two' }], duration: 5 },
+  ]);
+  assert.deepEqual(merged, [
+    { start: 0, end: 2, text: 'One' },
+    { start: 15.5, end: 17.5, text: 'Two' },
+  ]);
 });

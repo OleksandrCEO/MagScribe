@@ -6,7 +6,6 @@ import {
   ClipboardCopyIcon,
   DownloadIcon,
   FileAudioIcon,
-  FileVideoIcon,
   InfoIcon,
   LanguagesIcon,
   ListOrderedIcon,
@@ -20,6 +19,7 @@ import {
   UploadIcon,
   XIcon,
 } from 'lucide-react';
+import { Switch } from '@base-ui/react/switch';
 import Markdown from 'react-markdown';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -28,7 +28,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Textarea } from '@/components/ui/textarea';
 import { formatSize, pickUiLang, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
 import { MODELS } from '@/models';
-import type { ExportedAudio, SelectedFile, Theme } from '@/preload';
+import type { Decoded, ExportedAudio, SelectedFile, Theme } from '@/preload';
 import type { AiTask, Prompts } from '@/prompts';
 import {
   AboutDialog,
@@ -40,6 +40,7 @@ import {
   SetupDialog,
   SETUP_KEY,
   HISTORY_MODE_KEY,
+  entryKey,
   HISTORY_MODES,
   readHistory,
   readPrompts,
@@ -53,19 +54,25 @@ import {
   writePrompts,
   writeSetting,
   writeTranslateLangs,
+  type HistoryEntry,
   type TranslateMode,
 } from '@/settings';
 import { decodeInBrowser, SAMPLE_RATE } from '@/pcm';
 import { kindOf } from '@/formats';
+import { FileList, HoverClose } from '@/FileList';
 import {
   fromNumbered,
   fromSubtitles,
+  hasParts,
+  joinParts,
+  mergeParts,
   numberedLines,
-  srtCues,
+  splitParts,
+  srtParts,
   timecode,
   toSrt,
   toTimedText,
-  withTexts,
+  withPartTexts,
   type Segment,
 } from '@/subtitles';
 import { connectionLabel, type AiSettings, type SpeechEngine } from '@/api';
@@ -75,6 +82,9 @@ import { cn } from 'cn';
 import { errorText } from '@/lib/utils';
 
 const countWords = (text: string): number => (text.trim() ? text.trim().split(/\s+/).length : 0);
+
+// Over every part: the rule between two files is not a cue.
+const countCues = (srt: string): number => srtParts(srt).flat().length;
 
 // Only a line that starts with a timecode is a chapter: a preamble or an empty numbering from the model
 // would otherwise be counted as one.
@@ -180,23 +190,6 @@ const StatusLink = ({ label, onClick }: { label: string; onClick: () => void }) 
   </button>
 );
 
-/** A grey ×, white under the pointer, shown only while the pointer is on its row (the row carries `group`). */
-const HoverClose = ({ label, className, onClick }: { label: string; className?: string; onClick: () => void }) => (
-  <button
-    type="button"
-    aria-label={label}
-    title={label}
-    className={cn(
-      'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0',
-      'transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100',
-      className,
-    )}
-    onClick={onClick}
-  >
-    <XIcon className="size-3.5" />
-  </button>
-);
-
 /**
  * What the window is busy with — one at a time, and never two at once, which is what makes this a union and
  * not the six booleans it used to be. Everything downstream reads it: the block above the pill, the stop
@@ -205,20 +198,30 @@ const HoverClose = ({ label, className, onClick }: { label: string; className?: 
 type Job =
   // The three ffmpeg runs: one percentage, one source. `reading` decodes the file into samples for the model,
   // `exporting` encodes the track the audio screen shows, `saving` is the same encode from a result screen.
-  | { kind: 'reading' | 'exporting' | 'saving'; percent: number }
+  | { kind: 'reading' | 'exporting' | 'saving'; percent: number; step?: Step }
   // Either engine, piece by piece.
-  | { kind: 'transcribing'; percent: number }
+  | { kind: 'transcribing'; percent: number; step?: Step }
   // The summary engine: work too, and minutes of it. A translation counts its languages.
   | { kind: 'ai'; task: AiTask; done?: number; total?: number };
+
+// Which of several files a run is on, counted from 0.
+type Step = { index: number; total: number };
+
+// Where a stopped run picks up: a file of the list, and a second of it (only ever past 0 for a single file).
+type Resume = { index: number; at: number };
+
+// One finished file of a run: its text, its timings from its own zero, and how long the file runs.
+type Part = { text: string; segments: Segment[]; duration: number };
 
 // One block above the pill for every long wait; `value` is undefined for stages that have no percentage.
 type Bar = { label: string; value?: number };
 
 export default function App() {
-  const [file, setFile] = useState<SelectedFile | null>(null);
-  const [fresh, setFresh] = useState(false); // picked and not run yet: a run sent back here shows no file card
+  const [files, setFiles] = useState<SelectedFile[]>([]); // in the order a run takes them; most often one
+  const [merge, setMerge] = useState(false); // several files as one recording: timings run on, no rules between
+  const [fresh, setFresh] = useState(false); // picked and not run yet: a run sent back here shows no file list
   const [keepHistory, setKeepHistory] = useState(() => readSetting(HISTORY_MODE_KEY, HISTORY_MODES, 'on') === 'on');
-  const [history, setHistory] = useState<SelectedFile[]>(readHistory); // files a run was asked for, newest first
+  const [history, setHistory] = useState<HistoryEntry[]>(readHistory); // runs asked for, newest first
   const [dragging, setDragging] = useState(false);
   // Dark by default: this is a window people leave open through a long run, and the system's choice is one click away.
   const [theme, setTheme] = useState<Theme>(() => readSetting(THEME_KEY, THEME_VALUES, 'dark'));
@@ -252,7 +255,7 @@ export default function App() {
   const [view, setView] = useState<View>('transcript'); // each result has its own screen over the transcript
   const [audio, setAudio] = useState<ExportedAudio | null>(null);
   const [pending, setPending] = useState(false); // asked to transcribe before the model finished loading
-  const [resumeAt, setResumeAt] = useState<number | null>(null); // where a stopped run can pick up, in seconds
+  const [resumeAt, setResumeAt] = useState<Resume | null>(null); // where a stopped run can pick up
   const [confirming, setConfirming] = useState(false); // the stop is one click away from costing the subtitles
   const [closeAsked, setCloseAsked] = useState(false); // main caught a close while a run was in flight
   const [noFfmpeg, setNoFfmpeg] = useState<string | null>(null); // why the «потрібен ffmpeg» window is open
@@ -295,7 +298,9 @@ export default function App() {
   const aiStopped = useRef(false); // same for a stopped summary: its rejection is not a failure to report
   const speechEngine = useRef<SpeechEngine>('whisper'); // which engine the current transcription runs on
   const covered = useRef(0); // seconds of audio the text already reaches, counted from the start of the file
-  const pendingFrom = useRef<number | undefined>(undefined); // what the click asked for while the model loaded
+  const fileIndex = useRef(0); // the file of the list the run is on
+  const parts = useRef<Part[]>([]); // the files a run has finished, which a resumed run keeps
+  const pendingFrom = useRef<Resume | undefined>(undefined); // what the click asked for while the model loaded
   const painted = useRef(0); // when the streaming text was last written into the panel, see PAINT_EVERY_MS
 
   useEffect(() => {
@@ -380,45 +385,57 @@ export default function App() {
       failWith(error);
       return;
     }
-    const cues = kind === 'subtitles' ? fromSubtitles(content) : [];
-    const text = kind === 'subtitles' ? cues.map((cue) => cue.text).join(' ') : content.trim();
+    // Subtitles of several files, as a run without «merge» saves them, come back apart at their rules.
+    const cueParts =
+      kind === 'subtitles' ? splitParts(content).map(fromSubtitles).filter((part) => part.length > 0) : [];
+    const text =
+      kind === 'subtitles' ? joinParts(cueParts.map((part) => part.map((cue) => cue.text).join(' '))) : content.trim();
     if (text === '') {
       toast.error(kind === 'subtitles' ? s.error.noCues : s.error.emptyText);
       return;
     }
 
-    setFile(picked);
+    setFiles([picked]);
     setFresh(false);
     clearResults();
     setTranscript(text);
     setRan(true);
-    setSegments(cues);
-    setSubtitles(kind === 'subtitles' ? toSrt(cues) : '');
+    setSegments(cueParts.flat());
+    setSubtitles(kind === 'subtitles' ? `${joinParts(cueParts.map(toSrt))}\n` : '');
     if (kind === 'subtitles') {
       setView('subtitles');
       setLanguage(null); // the file's language is unknown: «Авто» skips no language when translating
     }
-    if (keepHistory) remember(withRecent(history, picked));
+    if (keepHistory) remember(withRecent(history, [picked]));
   };
 
-  // Every way in (a drop, the dialog, the history) comes through here, so this is the one format check.
-  const pickFile = (picked: SelectedFile): void => {
-    const kind = kindOf(picked.name);
-    if (kind === null) {
-      toast.error(s.toast.unsupported(picked.name));
+  /**
+   * Every way in (a drop, the dialog, the history) comes through here, so this is the one format check. Media
+   * joins a list still being put together, in the order given; anything else, or `replace`, starts a new one.
+   * Subtitles and text open alone: they are a result already, not something to queue.
+   */
+  const pickFiles = (picked: SelectedFile[], replace = false): void => {
+    const kinds = picked.map((each) => kindOf(each.name));
+    picked.forEach((each, index) => kinds[index] === null && toast.error(s.toast.unsupported(each.name)));
+    const supported = picked.filter((_, index) => kinds[index] !== null);
+    const standalone = picked.find((_, index) => kinds[index] === 'subtitles' || kinds[index] === 'text');
+    const media = picked.filter((_, index) => kinds[index] === 'media');
+    if (standalone && supported.length === 1) {
+      void openDocument(standalone, kindOf(standalone.name) === 'subtitles' ? 'subtitles' : 'text');
       return;
     }
-    if (kind !== 'media') {
-      void openDocument(picked, kind);
-      return;
-    }
-    setFile(picked);
+    if (standalone) toast.error(s.toast.alone);
+    if (media.length === 0) return;
+
+    const base = replace || !showCard ? [] : files;
+    const added = media.filter(({ path }, index) => media.findIndex((each) => each.path === path) === index);
+    setFiles([...base, ...added.filter(({ path }) => !base.some((each) => each.path === path))]);
     setFresh(true);
     clearResults();
   };
 
   const startOver = (): void => {
-    setFile(null);
+    setFiles([]);
     clearResults();
   };
 
@@ -427,19 +444,18 @@ export default function App() {
     stopDragging();
 
     // A drop mid-run would wipe the result the engine is still streaming into.
-    const dropped = event.dataTransfer.files[0];
-    if (!dropped || busy) return;
-    pickFile({ path: window.api.getPathForFile(dropped), name: dropped.name, size: dropped.size });
+    const dropped = Array.from(event.dataTransfer.files);
+    if (dropped.length === 0 || busy) return;
+    pickFiles(dropped.map((each) => ({ path: window.api.getPathForFile(each), name: each.name, size: each.size })));
   };
 
   const chooseFile = async (): Promise<void> => {
-    const chosen = await window.api.selectFile();
-    if (chosen) pickFile(chosen);
+    pickFiles(await window.api.selectFiles());
   };
 
-  const remember = (files: SelectedFile[]): void => {
-    setHistory(files);
-    writeHistory(files);
+  const remember = (entries: HistoryEntry[]): void => {
+    setHistory(entries);
+    writeHistory(entries);
   };
 
   /** Off also empties the list: what is not kept is not shown either. */
@@ -468,96 +484,138 @@ export default function App() {
     // Either way the run in flight resolves with nothing: the piece in flight is dropped, the model stays loaded.
     transcription.stop(speechEngine.current === 'whisper');
 
-    // Where the text got to: the run can pick up there instead of starting the file over.
-    const reached = covered.current;
-    setResumeAt(reached > 0 ? reached : null);
     setJob(null);
+    // Several files pick up at the start of the one in flight: the files before it are done, and a part of one
+    // would leave a hole in the subtitles. A single file picks up where its text got to.
+    if (batch) {
+      setResumeAt({ index: fileIndex.current, at: 0 });
+      toast.info(s.toast.stoppedAtFile(fileIndex.current + 1));
+      return;
+    }
+    const reached = covered.current;
+    setResumeAt(reached > 0 ? { index: 0, at: reached } : null);
     toast.info(reached > 0 ? s.toast.stoppedAt(timecode(reached)) : s.toast.stopped);
   };
 
-  const baseName = file ? file.name.replace(/\.[^.]+$/, '') : '';
+  const file = files[0] ?? null; // the one file, or the first of several
+  const batch = files.length > 1;
+  const stem = (name: string): string => name.replace(/\.[^.]+$/, '');
+  // What the results are saved as: the first file's name, and how many more came with it.
+  const baseName = file ? `${stem(file.name)}${batch ? s.ui.andMore(files.length - 1) : ''}` : '';
   const extension = file?.name.split('.').pop() ?? '';
-  const hasTrack = file !== null && kindOf(file.name) === 'media'; // subtitles and text have no sound to save
+  const hasTrack = !batch && file !== null && kindOf(file.name) === 'media'; // nor do subtitles and text
 
-  /** `from` resumes a stopped run at that second of the file, keeping the text it already produced. */
   /**
    * Samples for the engine. ffmpeg does it when the machine has one — it streams, reports a percentage and
    * reads anything. Without it the browser's own decoder stands in: it holds the whole file in memory and only
    * knows the containers Chromium can demux, which is enough for the short clips this case is about.
    */
-  const readSamples = async (path: string, from?: number): Promise<Float32Array> => {
+  const readSamples = async (path: string, from?: number): Promise<Decoded> => {
     if (ffmpegReady) return window.api.extractAudio(path, from);
 
     const samples = await decodeInBrowser(await window.api.readBytes(path));
     // ffmpeg seeks before decoding; here the whole file is already decoded, so a resumed run just skips ahead.
-    return from ? samples.subarray(Math.floor(from * SAMPLE_RATE)) : samples;
+    return {
+      samples: from ? samples.subarray(Math.floor(from * SAMPLE_RATE)) : samples,
+      duration: samples.length / SAMPLE_RATE,
+    };
   };
 
-  const startTranscription = async (from?: number, engine: SpeechEngine = 'whisper'): Promise<void> => {
-    if (!file) return;
+  /**
+   * The files one after another, every one through the same read and the same engine, into one text and one .srt.
+   * Apart, each file keeps its own timings and a rule stands between files; merged, they read as one recording.
+   * `from` picks a stopped run up: at a file of the list, or at a second of a single file, keeping what is done.
+   */
+  const startTranscription = async (from?: Resume, engine: SpeechEngine = 'whisper'): Promise<void> => {
+    const list = files;
+    if (list.length === 0) return;
+    const merged = merge && list.length > 1;
     speechEngine.current = engine;
 
-    const resuming = from !== undefined && from > 0;
+    const resuming = from !== undefined;
     clearResults(resuming);
-    const kept = resuming ? `${transcript.trimEnd()} ` : ''; // the text a resumed run appends to
-    const offset = from ?? 0; // a resumed run counts its seconds from its own zero
-    covered.current = offset;
+    const first = from?.index ?? 0;
+    const done = resuming ? parts.current.slice(0, first) : [];
+    // A single file picked up mid-way: its text so far stays, the rest is appended, and its timings are lost —
+    // half an .srt is worse than none.
+    const kept = from !== undefined && from.at > 0 ? `${transcript.trimEnd()} ` : '';
+    const textOf = (finished: { text: string }[]): string =>
+      merged ? finished.map(({ text }) => text.trim()).join('\n\n') : joinParts(finished.map(({ text }) => text));
+    const step = (index: number): Step | undefined => (list.length > 1 ? { index, total: list.length } : undefined);
+    // A run that broke on one file of several keeps the files before it, and can pick up at the broken one.
+    const keepDone = (index: number): void => {
+      if (list.length < 2) return;
+      if (done.length > 0) {
+        setTranscript(textOf(done));
+        setRan(true);
+      }
+      setResumeAt({ index, at: 0 });
+    };
 
     stopped.current = false;
     setPending(false);
-    setJob({ kind: 'reading', percent: 0 });
     startedAt.current = Date.now();
-    let samples: Float32Array;
     try {
-      samples = await readSamples(file.path, from);
-    } catch (error) {
-      // A killed ffmpeg rejects like a broken one. With no ffmpeg at all, a failure here means the browser
-      // could not read this particular file, and the answer to that is the same window as a missing binary.
-      if (!stopped.current) {
-        if (ffmpegReady) failWith(error);
-        else setNoFfmpeg(s.ffmpegDialog.cannotRead);
+      for (let index = first; index < list.length; index += 1) {
+        const at = index === first ? (from?.at ?? 0) : 0;
+        fileIndex.current = index;
+        covered.current = at;
+        setJob({ kind: 'reading', percent: 0, step: step(index) });
+        let decoded: Decoded;
+        try {
+          decoded = await readSamples(list[index].path, at > 0 ? at : undefined);
+        } catch (error) {
+          // A killed ffmpeg rejects like a broken one. With no ffmpeg at all, a failure here means the browser
+          // could not read this particular file, and the answer to that is the same window as a missing binary.
+          if (!stopped.current) {
+            if (ffmpegReady) failWith(error);
+            else setNoFfmpeg(s.ffmpegDialog.cannotRead);
+            keepDone(index);
+          }
+          return;
+        }
+        if (stopped.current) return; // the stop caught up while ffmpeg was finishing
+
+        setJob({ kind: 'transcribing', percent: 0, step: step(index) });
+        const result = await transcription.transcribe(engine === 'whisper', decoded.samples, language, {
+          onProgress: (percent, reached) => {
+            setJob({ kind: 'transcribing', percent, step: step(index) });
+            covered.current = at + reached;
+          },
+          onPartial: (text) => {
+            if (Date.now() - painted.current < PAINT_EVERY_MS) return;
+            painted.current = Date.now();
+            setTranscript(textOf([...done, { text: kept + text }]));
+            setRan(true);
+          },
+        });
+        if (!result) return; // stopped, or the model went away — the stop and the status line already said so
+
+        done.push({ text: kept + result.text, segments: at > 0 ? [] : result.segments, duration: decoded.duration });
+        parts.current = [...done];
       }
-      setJob((current) => (current?.kind === 'reading' ? null : current));
-      return;
-    }
-    if (stopped.current) return; // the stop caught up while ffmpeg was finishing
 
-    setJob({ kind: 'transcribing', percent: 0 });
-    try {
-      const result = await transcription.transcribe(engine === 'whisper', samples, language, {
-        onProgress: (percent, reached) => {
-          setJob({ kind: 'transcribing', percent });
-          covered.current = offset + reached;
-        },
-        onPartial: (text) => {
-          if (Date.now() - painted.current < PAINT_EVERY_MS) return;
-          painted.current = Date.now();
-          setTranscript(kept + text);
-          setRan(true);
-        },
-      });
-      if (!result) return; // stopped, or the model went away — the stop and the status line already said so
-
-      const whole = kept + result.text;
+      const whole = textOf(done);
       setTranscript(whole);
       setRan(true);
-      // A resumed run only has timestamps for the part it did, and half an .srt is worse than none.
-      setSegments(resuming ? [] : result.segments);
-      setSubtitles(resuming ? '' : toSrt(result.segments));
+      const timed = merged ? mergeParts(done) : done.flatMap(({ segments }) => segments);
+      setSegments(kept ? [] : timed);
+      setSubtitles(kept ? '' : merged ? toSrt(timed) : `${joinParts(done.map(({ segments }) => toSrt(segments)))}\n`);
       setResumeAt(null);
       setElapsed(Math.round((Date.now() - startedAt.current) / 1000));
       window.api.notify('MagScribe', s.toast.transcribed(s.words(countWords(whole))));
     } catch (error) {
       failWith(error);
+      keepDone(fileIndex.current);
     } finally {
-      setJob((current) => (current?.kind === 'transcribing' ? null : current));
+      setJob((current) => (current?.kind === 'reading' || current?.kind === 'transcribing' ? null : current));
     }
   };
 
   /** Starts the run, or arranges for it: the model may still be loading, or not be downloaded at all yet. */
-  const startOrWait = (from?: number): void => {
+  const startOrWait = (from?: Resume): void => {
     pendingFrom.current = from;
-    if (file && keepHistory) remember(withRecent(history, file));
+    if (files.length > 0 && keepHistory) remember(withRecent(history, files));
     setFresh(false);
     if (viaApi || device) {
       void startTranscription(from, viaApi ? 'api' : 'whisper');
@@ -679,9 +737,11 @@ export default function App() {
   /**
    * Every language a request of its own, a few at a time, on the summary engine. The model gets only the numbered
    * texts of the .srt as it stands in the panel, and the timings are put back by number, so it cannot move them.
+   * The cues of several files are numbered on across their rules, and the rules go back where they stood.
    */
   const translate = async (codes: string[]): Promise<void> => {
-    const cues = srtCues(subtitles);
+    const cueParts = srtParts(subtitles);
+    const cues = cueParts.flat();
     if (cues.length === 0 || codes.length === 0) return;
     const lines = numberedLines(cues);
     const queue = [...codes];
@@ -705,7 +765,7 @@ export default function App() {
           result =
             texts === null
               ? { state: 'failed', error: s.error.translationBroken }
-              : { state: 'done', srt: withTexts(cues, texts) };
+              : { state: 'done', srt: withPartTexts(cueParts, texts) };
         } catch (error) {
           result = { state: 'failed', error: errorText(error) };
         }
@@ -765,6 +825,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, device, busy]);
 
+  const ofFiles = (step?: Step): string => (step ? s.job.ofFiles(step.index + 1, step.total) : '');
+
   /** The job in words, or — when there is no job — whatever the model itself is still doing. */
   const barFor = (current: Job | null): Bar | null => {
     if (current === null) {
@@ -775,12 +837,12 @@ export default function App() {
     switch (current.kind) {
       case 'reading':
         // The browser decoder reports nothing on its way; only ffmpeg has a percentage to show.
-        return { label: s.job.readingAudio, value: ffmpegReady ? current.percent : undefined };
+        return { label: s.job.readingAudio + ofFiles(current.step), value: ffmpegReady ? current.percent : undefined };
       case 'exporting':
       case 'saving':
         return { label: s.job.audioFile, value: current.percent };
       case 'transcribing':
-        return { label: s.job.transcribing, value: current.percent };
+        return { label: s.job.transcribing + ofFiles(current.step), value: current.percent };
       case 'ai':
         if (current.task === 'translate') {
           const { done = 0, total = 1 } = current;
@@ -884,13 +946,15 @@ export default function App() {
             ]
           : [];
 
-  const showCard = file !== null && fresh; // the history steps aside while the card shows the picked file
+  const showCard = files.length > 0 && fresh; // the history steps aside while the list shows the picked files
 
+  // The list scrolls once it runs out of window; the zone above it keeps its size.
   const dropZone: ReactNode = (
-    <div className="flex w-120 max-w-full flex-col gap-3.5">
+    <div className="flex min-h-0 w-120 max-w-full flex-col gap-3.5">
       <div
         className={cn(
-          'flex flex-col items-center gap-4 rounded-2xl border border-dashed bg-background px-6 pt-10 pb-9 text-center',
+          'flex shrink-0 flex-col items-center gap-4 rounded-2xl border border-dashed bg-background px-6 pt-10 pb-9',
+          'text-center',
           'transition-colors',
           dragging && 'border-primary bg-primary/5',
         )}
@@ -907,43 +971,57 @@ export default function App() {
         </Button>
       </div>
 
-      {showCard && (
-        <div
-          className="group flex items-center gap-3 rounded-[10px] border bg-background px-3 py-2.5"
-          title={file.path}
-        >
-          <FileVideoIcon className="size-4.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-[13.5px] font-medium">{file.name}</span>
-            <span className="text-xs text-muted-foreground">{formatSize(file.size, s)}</span>
-          </div>
-          <HoverClose label={s.ui.unpick} onClick={startOver} />
-        </div>
+      {showCard && <FileList s={s} files={files} onChange={setFiles} />}
+      {/* Its own section under the list: a gap about as tall as itself, the switch level with the first line. */}
+      {showCard && batch && (
+        <label className="mt-6 flex shrink-0 cursor-pointer items-start justify-between gap-4 px-3 text-[13px]">
+          <span className="flex flex-col gap-0.5">
+            <span>{s.ui.merge}</span>
+            <span className="text-xs text-muted-foreground">{s.ui.mergeHint}</span>
+          </span>
+          <Switch.Root
+            checked={merge}
+            onCheckedChange={setMerge}
+            className={cn(
+              'inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors',
+              'data-[checked]:bg-foreground',
+            )}
+          >
+            <Switch.Thumb
+              className={cn(
+                'size-4 rounded-full bg-muted-foreground shadow-sm transition-transform',
+                'data-[checked]:translate-x-4 data-[checked]:bg-background',
+              )}
+            />
+          </Switch.Root>
+        </label>
       )}
     </div>
   );
 
   // The files a run was asked for, in the space between the drop zone and the pill.
+  // A run of several files is one row: the first name, how many came with it, and every path in the tooltip.
   const recent: ReactNode = history.length > 0 && !showCard && (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1 pt-7 pb-15">
       <span className="px-3 text-[11.5px] text-muted-foreground/70">{s.ui.recent}</span>
       {history.map((entry) => (
-        <div key={entry.path} className="group flex items-center rounded-lg transition-colors hover:bg-muted/60">
+        <div key={entryKey(entry)} className="group flex items-center rounded-lg transition-colors hover:bg-muted/60">
           <button
             type="button"
-            title={entry.path}
+            title={entry.map(({ path }) => path).join('\n')}
             className={cn(
               'min-w-0 flex-1 truncate px-3 py-1.5 text-left text-[13px] group-hover:text-foreground',
-              entry.path === file?.path ? 'text-foreground' : 'text-muted-foreground',
+              entryKey(entry) === entryKey(files) ? 'text-foreground' : 'text-muted-foreground',
             )}
-            onClick={() => pickFile(entry)}
+            onClick={() => pickFiles(entry, true)}
           >
-            {entry.name}
+            {entry[0].name}
+            {entry.length > 1 && <span className="text-muted-foreground">{s.ui.andMore(entry.length - 1)}</span>}
           </button>
           <HoverClose
             label={s.ui.forget}
             className="mr-1.5"
-            onClick={() => remember(history.filter(({ path }) => path !== entry.path))}
+            onClick={() => remember(history.filter((each) => entryKey(each) !== entryKey(entry)))}
           />
         </div>
       ))}
@@ -1031,7 +1109,7 @@ export default function App() {
         <div className="absolute inset-0 flex flex-col items-center px-6 pb-15">
           <div className="flex-1" />
           {dropZone}
-          <div className="flex w-120 max-w-full flex-1 flex-col justify-center pt-7 pb-15">{recent}</div>
+          <div className="flex w-120 max-w-full flex-1 flex-col justify-center">{recent}</div>
         </div>
       ) : (
         // The text scrolls inside its own panel: the top bar, the pill and the progress block stay put.
@@ -1094,10 +1172,12 @@ export default function App() {
                     : screen === 'translations'
                       ? showList || picked === null
                         ? `${s.screen.translations} · ${s.languages(rows.length + 1)}`
-                        : `${languageName(picked, uiLang)} · SRT · ${s.cues(srtCues(pickedSrt).length)}`
+                        : `${languageName(picked, uiLang)} · SRT · ${s.cues(countCues(pickedSrt))}`
                       : audio
                       ? `OGG · Opus · ${formatSize(audio.size, s)}`
-                      : file && `${formatSize(file.size, s)} · ${extension.toUpperCase()}`}
+                      : batch
+                        ? `${s.files(files.length)} · ${formatSize(files.reduce((sum, each) => sum + each.size, 0), s)}`
+                        : file && `${formatSize(file.size, s)} · ${extension.toUpperCase()}`}
               {screen === 'transcript' &&
                 elapsed !== null &&
                 s.ui.transcribedIn(timecode(elapsed), s.words(countWords(transcript)))}
@@ -1120,7 +1200,7 @@ export default function App() {
               <div className={cn(panelClass, 'px-3 py-3')}>
                 {listRow({
                   name: language === null ? s.translation.original : languageName(language, uiLang),
-                  status: `${s.translation.originalNote} · ${s.cues(srtCues(subtitles).length)}`,
+                  status: `${s.translation.originalNote} · ${s.cues(countCues(subtitles))}`,
                   onClick: () => go('subtitles'),
                 })}
                 {rows.length === 0 ? (
@@ -1138,7 +1218,7 @@ export default function App() {
                         entry === undefined
                           ? s.translation.none
                           : entry.state === 'done'
-                            ? s.cues(srtCues(entry.srt).length)
+                            ? s.cues(countCues(entry.srt))
                             : entry.state === 'failed'
                               ? entry.error
                               : s.translation[entry.state],
@@ -1327,7 +1407,7 @@ export default function App() {
                 icon={<FileAudioIcon />}
                 label={s.pill.convert}
                 wide={s.pill.convertShort}
-                disabled={!file}
+                disabled={!file || batch}
                 onClick={convertToAudio}
               />
             </>
@@ -1344,7 +1424,7 @@ export default function App() {
               {resumeAt !== null && (
                 <PillButton
                   icon={<PlayIcon />}
-                  label={s.pill.resumeFrom(timecode(resumeAt))}
+                  label={batch ? s.pill.resumeFile(resumeAt.index + 1) : s.pill.resumeFrom(timecode(resumeAt.at))}
                   disabled={cannotStart}
                   onClick={() => startOrWait(resumeAt)}
                 />
@@ -1371,7 +1451,8 @@ export default function App() {
                   }}
                 />
               )}
-              {aiOn && (onSubtitles ? chaptersButton : summaryButton)}
+              {/* Several files kept apart start their timings over at every rule: chapters of that would mislead. */}
+              {aiOn && (onSubtitles ? !hasParts(subtitles) && chaptersButton : summaryButton)}
             </>
           )}
           {screen === 'chapters' &&
