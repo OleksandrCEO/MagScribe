@@ -1002,7 +1002,7 @@ export default function App() {
   // The files a run was asked for, in the space between the drop zone and the pill.
   // A run of several files is one row: the first name, how many came with it, and every path in the tooltip.
   const recent: ReactNode = history.length > 0 && !showCard && (
-    <div className="flex flex-col gap-1 pt-7 pb-15">
+    <div className="flex flex-col gap-1 pt-7">
       <span className="px-3 text-[11.5px] text-muted-foreground/70">{s.ui.recent}</span>
       {history.map((entry) => (
         <div key={entryKey(entry)} className="group flex items-center rounded-lg transition-colors hover:bg-muted/60">
@@ -1106,7 +1106,8 @@ export default function App() {
     >
       {stage === 'pick' ? (
         // Two equal halves around the zone keep it in the middle; the history sits in the lower one, above the pill.
-        <div className="absolute inset-0 flex flex-col items-center px-6 pb-15">
+        // pt-14 clears the top bar and pb-24 the pill: a long file list may take everything in between.
+        <div className="absolute inset-0 flex flex-col items-center px-6 pt-14 pb-24">
           <div className="flex-1" />
           {dropZone}
           <div className="flex w-120 max-w-full flex-1 flex-col justify-center">{recent}</div>

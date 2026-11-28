@@ -92,6 +92,7 @@ export function FileList({ s, files, onChange }: Props) {
   };
 
   return (
+    // As tall as the window leaves it (the screen's flex column shrinks it), then it scrolls.
     <div className="min-h-0 overflow-y-auto scrollbar-inset">
       <div ref={list} className="relative flex flex-col gap-1.5">
         {files.map((file, index) => {
