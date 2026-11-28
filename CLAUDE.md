@@ -126,10 +126,14 @@ Build for that tag again (`gh workflow run build.yml -f tag=…` re-attaches wit
 
 ## Git
 
-- **Claude runs git in this project, fully**: commits, branches, merges, rebases of its own unpushed work, push to
-  `origin`. No need to ask first, and no need to wait for a trigger.
-- **Commit a finished piece of work, not every edit.** One logical change per commit — a feature, a fix, a docs
-  pass — so the history reads well. Several small tweaks in a row go into one commit, not five.
+- **Commit, push and release are three separate commands, and only the developer gives them, in so many words.**
+  «Коміть» means a commit and nothing else — no push. «Пуш» pushes what is committed. A release is its own word
+  (see Release; its step 3, the flake commit and its push, belongs to that command). One never implies another.
+- **Never remind about committing, pushing or releasing**, and never offer them: not in a reply, not as a question,
+  not as a button. Work stays uncommitted until the developer says «Коміть».
+- **A commit is a finished piece of work, not every edit.** One logical change per commit — a feature, a fix, a
+  docs pass — so the history reads well. Several small tweaks in a row go into one commit, not five. Branches,
+  merges and rebases of unpushed work are Claude's to run when a commit needs them.
 - Commit format: `scope: description` (e.g. `window: restore size and position on launch`).
 - **Version: one commit, one patch.** `package.json` holds `x.y.z`; bump `z` by one in the same commit.
   **No part ever goes past 9**: the tenth rolls into the next one up (`1.7.9` → `1.8.0`, `1.9.9` → `2.0.0`), so a
@@ -137,5 +141,5 @@ Build for that tag again (`gh workflow run build.yml -f tag=…` re-attaches wit
   else carries a version: `nix/magscribe.nix` and the About window both read this field (the flake's `release` is the
   version of a published build, not of the code).
 - **A release is the developer's call**: the tag `v<version>` and `gh release create` publish a build that the
-  flake installs from, so they wait for the developer's word (see Release above). Pushing commits does not.
+  flake installs from, so they wait for the developer's word (see Release above).
 - Never rewrite history that is already on `origin` (no force-push to `main`).
