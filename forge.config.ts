@@ -56,6 +56,8 @@ const config: ForgeConfig = {
     new MakerMSIX({
       sign: false,
       packageAssets: './assets/msix',
+      // Without it the maker looks for an SDK named after packageMinOSVersion, which no runner has.
+      windowsKitVersion: '10.0.26100.0',
       manifestVariables: {
         appDisplayName: 'MagScribe',
         packageDisplayName: 'MagScribe',
