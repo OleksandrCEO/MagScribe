@@ -741,8 +741,8 @@ type SettingsProps = {
   onTranslateMode: (mode: TranslateMode) => void;
   translateLangs: string[];
   onTranslateLangs: (codes: string[]) => void;
-  keepHistory: boolean;
-  onKeepHistory: (keep: boolean) => void;
+  showHistory: boolean;
+  onShowHistory: (show: boolean) => void;
   onClose: () => void;
 };
 
@@ -764,8 +764,8 @@ export function SettingsDialog({
   onTranslateMode,
   translateLangs,
   onTranslateLangs,
-  keepHistory,
-  onKeepHistory,
+  showHistory,
+  onShowHistory,
   onClose,
 }: SettingsProps) {
   // Sorted by the name the reader sees, which is a different order in each interface language.
@@ -910,9 +910,9 @@ export function SettingsDialog({
           <div className="flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium">{s.settings.recent}</span>
             <Choice
-              value={keepHistory ? 'on' : 'off'}
+              value={showHistory ? 'on' : 'off'}
               options={HISTORY_MODES.map((value) => ({ value, label: s.settings.recentModes[value] }))}
-              onChange={(value) => onKeepHistory(value === 'on')}
+              onChange={(value) => onShowHistory(value === 'on')}
             />
           </div>
           <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.recentHint}</p>

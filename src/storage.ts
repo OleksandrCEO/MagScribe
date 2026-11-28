@@ -78,6 +78,7 @@ export const readTranslateLangs = (): string[] => {
 export const writeTranslateLangs = (codes: string[]): void => writeSetting(TRANSLATE_KEY, JSON.stringify(codes));
 
 const HISTORY_KEY = 'history';
+// Shown or hidden; the runs are recorded either way. The stored words stay `on`/`off`, so a saved choice still reads.
 export const HISTORY_MODES = ['on', 'off'] as const;
 export const HISTORY_MODE_KEY = 'history.mode';
 const HISTORY_SIZE = 5;

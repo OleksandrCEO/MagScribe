@@ -154,7 +154,8 @@ export default function App() {
   const [files, setFiles] = useState<SelectedFile[]>([]); // in the order a run takes them; most often one
   const [merge, setMerge] = useState(false); // several files as one recording: timings run on, no rules between
   const [fresh, setFresh] = useState(false); // picked and not run yet: a run sent back here shows no file list
-  const [keepHistory, setKeepHistory] = useState(() => readSetting(HISTORY_MODE_KEY, HISTORY_MODES, 'on') === 'on');
+  // Hidden is only hidden: the runs are still recorded, so the list is all there when it is shown again.
+  const [showHistory, setShowHistory] = useState(() => readSetting(HISTORY_MODE_KEY, HISTORY_MODES, 'on') === 'on');
   const [history, setHistory] = useState<HistoryEntry[]>(readHistory); // runs asked for, newest first
   const [dragging, setDragging] = useState(false);
   // Dark by default: this is a window people leave open through a long run, and the system's choice is one click away.
@@ -402,7 +403,7 @@ export default function App() {
       setView('subtitles');
       setUnknownLang(true);
     }
-    if (keepHistory) remember(withRecent(history, [doc]));
+    remember(withRecent(history, [doc]));
   };
 
   /**
@@ -456,11 +457,9 @@ export default function App() {
     writeHistory(entries);
   };
 
-  /** Off also empties the list: what is not kept is not shown either. */
-  const switchHistory = (keep: boolean): void => {
-    setKeepHistory(keep);
-    writeSetting(HISTORY_MODE_KEY, keep ? 'on' : 'off');
-    if (!keep) remember([]);
+  const switchHistory = (show: boolean): void => {
+    setShowHistory(show);
+    writeSetting(HISTORY_MODE_KEY, show ? 'on' : 'off');
   };
 
   /** Stops whatever is running and keeps whatever it has already produced. */
@@ -612,7 +611,7 @@ export default function App() {
   /** Starts the run, or arranges for it: the model may still be loading, or not be downloaded at all yet. */
   const startOrWait = (from?: Resume): void => {
     pendingFrom.current = from;
-    if (files.length > 0 && keepHistory) remember(withRecent(history, files));
+    if (files.length > 0) remember(withRecent(history, files));
     setFresh(false);
     if (viaApi || device) {
       void startTranscription(from, !viaApi);
@@ -863,7 +862,7 @@ export default function App() {
 
   // The history steps aside while the list shows the picked files. With the history off, a run that stopped or
   // failed before any text keeps the list on screen: nothing else would show what «Транскрибувати» is about to take.
-  const showCard = files.length > 0 && (fresh || (!keepHistory && stage === 'pick'));
+  const showCard = files.length > 0 && (fresh || (!showHistory && stage === 'pick'));
 
   const dropZone: ReactNode = (
     <DropZone
@@ -875,7 +874,7 @@ export default function App() {
     />
   );
 
-  const recent: ReactNode = history.length > 0 && !showCard && (
+  const recent: ReactNode = showHistory && history.length > 0 && !showCard && (
     <RecentList
       s={s}
       history={history}
@@ -1437,8 +1436,8 @@ export default function App() {
           onTranslateMode={setTranslateMode}
           translateLangs={translateLangs}
           onTranslateLangs={setTranslateLangs}
-          keepHistory={keepHistory}
-          onKeepHistory={switchHistory}
+          showHistory={showHistory}
+          onShowHistory={switchHistory}
           onClose={() => setDialog(null)}
         />
         <AboutDialog

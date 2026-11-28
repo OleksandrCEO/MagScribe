@@ -286,8 +286,10 @@ const uk = {
     translate: 'Переклад субтитрів',
     translateModes: { off: 'Вимкнено', all: 'Усі мови', pick: 'Вибрати' },
     recent: 'Нещодавні файли',
-    recentModes: { on: 'Зберігати', off: 'Вимкнено' },
-    recentHint: 'Файли, які транскрибували, під зоною перетягування. Вимкнення очищає список.',
+    recentModes: { on: 'Показувати', off: 'Приховано' },
+    recentHint:
+      'Файли, які транскрибували, під зоною перетягування. Прихований список і далі поповнюється; рядок ' +
+      'прибирає хрестик біля нього.',
     translateHint:
       'Кнопка «Перекласти» на екрані субтитрів перекладає на кожну мову окремим запитом. Мову розпізнавання ' +
       '(UK чи EN) пропускає.',
@@ -629,8 +631,10 @@ const en: typeof uk = {
     translate: 'Subtitle translation',
     translateModes: { off: 'Off', all: 'All languages', pick: 'Choose' },
     recent: 'Recent files',
-    recentModes: { on: 'Keep', off: 'Off' },
-    recentHint: 'The files you transcribed, under the drop zone. Turning it off clears the list.',
+    recentModes: { on: 'Show', off: 'Hidden' },
+    recentHint:
+      'The files you transcribed, under the drop zone. A hidden list still fills up; the cross beside a row ' +
+      'removes it.',
     translateHint:
       'The “Translate” button on the subtitles screen translates into each language in a request of its own. ' +
       'The speech language (UK or EN) is skipped.',
