@@ -71,7 +71,7 @@ type RecentProps = {
  */
 export function RecentList({ s, history, current, onPick, onForget }: RecentProps) {
   return (
-    <div className="my-auto flex flex-col gap-1 pt-7">
+    <div className="flex flex-col gap-1 pt-7">
       <span className="px-3 text-[11.5px] text-muted-foreground/70">{s.ui.recent}</span>
       {history.map((entry) => (
         <div key={entryKey(entry)} className="group flex items-center rounded-lg transition-colors hover:bg-muted/60">

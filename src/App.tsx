@@ -982,11 +982,12 @@ export default function App() {
         {stage === 'pick' ? (
           // Two equal halves around the zone keep it in the middle; the history sits in the lower one, above the pill.
           // pt-14 clears the top bar and pb-24 the pill, pb-33 the progress block over it too (the model loading):
-          // a long file list may take everything in between. The history scrolls rather than slide under them.
+          // a long file list may take everything in between. The history keeps its own height (five rows at most): it
+        // moves the zone up rather than scroll.
           <div className={cn('absolute inset-0 flex flex-col items-center px-6 pt-14', bar ? 'pb-33' : 'pb-24')}>
             <div className="flex-1" />
             {dropZone}
-            <div className="flex min-h-0 w-120 max-w-full flex-1 flex-col overflow-y-auto">{recent}</div>
+            <div className="flex w-120 max-w-full flex-1 flex-col justify-center">{recent}</div>
           </div>
         ) : (
           // The text scrolls inside its own panel: the top bar, the pill and the progress block stay put.
