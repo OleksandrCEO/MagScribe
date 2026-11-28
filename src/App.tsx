@@ -9,11 +9,13 @@ import {
   FileAudioIcon,
   FileTextIcon,
   FileVideoIcon,
+  InfoIcon,
   ListOrderedIcon,
   MonitorIcon,
   MoonIcon,
   PlayIcon,
   RotateCcwIcon,
+  SettingsIcon,
   SparklesIcon,
   SunIcon,
   UploadIcon,
@@ -81,7 +83,7 @@ type Screen = View | 'pick' | 'audio';
 
 // The text panel between the title and the pill, shared by the transcript editor and the rendered summary.
 const panelClass =
-  'min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-background px-7 py-6 text-[15px] leading-[1.7] [scrollbar-width:thin]';
+  'min-h-0 flex-1 overflow-y-auto rounded-2xl border bg-background px-7 py-6 text-[15px] leading-[1.7] scrollbar-inset';
 
 // Under ~790 px the pill cannot hold its labels: the buttons fall back to their icons, and the title carries
 // the name for both the tooltip and the accessibility tree.
@@ -193,7 +195,8 @@ export default function App() {
     setAskModel,
     transcribe,
     restart,
-    chooseModel,
+    cancelDownload,
+    switchModel,
     allowModel,
     forgetModel,
   } = useWhisper(s, uiLang, engines?.speech === 'whisper');
@@ -555,7 +558,7 @@ export default function App() {
   const barFor = (current: Job | null): Bar | null => {
     if (current === null) {
       if (modelStage === 'downloading') return { label: s.job.downloading, value: download };
-      if (modelStage === 'preparing') return { label: s.job.preparing };
+      if (modelStage === 'preparing') return { label: s.status.preparing };
       return null;
     }
     switch (current.kind) {
@@ -575,6 +578,14 @@ export default function App() {
   };
 
   const bar = barFor(job);
+  // The bar is the model's own download, with no job in front of it: its cross cancels the download.
+  const downloadingModel = job === null && modelStage === 'downloading';
+
+  /** Drops the download, and with it a click that was waiting for the model to arrive. */
+  const cancelModel = (): void => {
+    setPending(false);
+    cancelDownload();
+  };
 
   const status = busy
     ? s.status.awake
@@ -586,9 +597,9 @@ export default function App() {
           : s.status.modelReady
       : modelStage === 'absent'
         ? s.status.modelAbsent
-        : modelStage === 'preparing'
-          ? s.status.preparing
-          : s.status.downloading; // also what the few milliseconds of `checking` say
+        : modelStage === 'downloading'
+          ? s.status.downloading
+          : s.status.preparing; // also what the few milliseconds of `checking` say
 
   // What does the transcription and how, for the status line and the About window.
   const engineLine = viaApi
@@ -836,17 +847,18 @@ export default function App() {
         )}
       >
         {([
-          ['settings', s.ui.settings],
-          ['about', s.ui.about],
-        ] as const).map(([target, label]) => (
+          ['settings', s.ui.settings, SettingsIcon],
+          ['about', s.ui.about, InfoIcon],
+        ] as const).map(([target, label, Icon]) => (
           <button
             key={target}
             type="button"
             popoverTarget="app-menu"
             popoverTargetAction="hide"
-            className="flex w-full items-center rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-muted"
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-muted"
             onClick={() => setDialog(target)}
           >
+            <Icon className="size-4 text-muted-foreground" />
             {label}
           </button>
         ))}
@@ -887,16 +899,16 @@ export default function App() {
               {bar.value !== undefined && (
                 <b className="font-medium text-foreground tabular-nums">{Math.round(bar.value)} %</b>
               )}
-              {busy && (
+              {(busy || downloadingModel) && (
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  title={s.ui.stop}
-                  aria-label={s.ui.stop}
+                  title={busy ? s.ui.stop : s.ui.cancelDownload}
+                  aria-label={busy ? s.ui.stop : s.ui.cancelDownload}
                   className="-my-1 size-5.5 rounded-[6px] text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
                   // Only a run that is decoding has something to lose; reading the file, encoding a track or
                   // waiting on the summary stops without a word.
-                  onClick={() => (job?.kind === 'transcribing' ? setConfirming(true) : stop())}
+                  onClick={() => (job?.kind === 'transcribing' ? setConfirming(true) : busy ? stop() : cancelModel())}
                 >
                   <XIcon className="size-3.5" />
                 </Button>
@@ -1142,10 +1154,10 @@ export default function App() {
         recommended={recommended}
         device={device}
         fp16={fp16}
-        modelBusy={busy || modelStage === 'downloading' || modelStage === 'preparing'}
         busy={busy}
-        onModel={chooseModel}
+        onModel={switchModel}
         onDeleteModel={(id) => void forgetModel(id).then(() => toast.success(s.toast.modelDeleted), failWith)}
+        download={modelStage === 'downloading' ? { percent: download, onCancel: cancelModel } : null}
         prompts={prompts}
         onPrompts={setPrompts}
         onClose={() => setDialog(null)}

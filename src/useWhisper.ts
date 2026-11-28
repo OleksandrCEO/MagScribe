@@ -42,7 +42,7 @@ export function useWhisper(s: Strings, uiLang: UiLang, active: boolean) {
   // Which model this window works with, which ones are already on disk, and what the machine can run. `modelId`
   // is null only for the moment the adapter is being probed, before anything decides anything.
   const [modelId, setModelId] = useState<ModelId | null>(null);
-  const [models, setModels] = useState<Record<ModelId, ModelState>>({ small: 'none', turbo: 'none' });
+  const [models, setModels] = useState<Record<ModelId, ModelState>>({ small: 'none', turbo: 'none', large: 'none' });
   const [gpu, setGpu] = useState<Gpu | null>(null);
   const [started, setStarted] = useState(false); // a worker was spawned, i.e. the download was agreed to
   const [askModel, setAskModel] = useState<ModelId | null>(null); // the «download the model?» window, and for which
@@ -53,6 +53,7 @@ export function useWhisper(s: Strings, uiLang: UiLang, active: boolean) {
   const workerRef = useRef<Worker | null>(null);
   const ready = useRef(false); // read inside the worker listener, which never sees state updates
   const run = useRef<Run | null>(null);
+  const previous = useRef<ModelId | null>(null); // the model switched away from: where a cancel or a delete goes back
 
   // What this machine will load: a software adapter is refused by the worker, so it ends up on wasm like a
   // machine with no card at all — and that decides both the files and the size the window promises.
@@ -173,36 +174,65 @@ export function useWhisper(s: Strings, uiLang: UiLang, active: boolean) {
     if (modelId) spawn(modelId);
   };
 
+  /** Reads again what the cache holds: a download cut short leaves `stale` files behind. */
+  const refreshModels = (): void => void modelStates(device, fp16).then(setModels);
+
   /**
-   * Makes `id` the model of this window: loaded straight away when it is on disk, asked about when it is not.
-   * A model that still has to be downloaded is not remembered until the download is agreed to — otherwise
-   * «Not now» would leave the window pointing at a model it does not have.
+   * Stops the worker and leaves the window with no model: «not downloaded», the cache read again. It abandons a
+   * download in flight — files that finished stay (transformers.js stores each one whole), so the next download
+   * fetches only the rest — and it ends the deletion of the last model on disk, since a worker still holding
+   * deleted weights would download them again on its next spawn.
    */
-  const chooseModel = (id: ModelId): void => {
-    if (models[id] !== 'ready') {
-      setAskModel(id);
-      return;
-    }
+  const unload = (): void => {
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    ready.current = false;
+    dropRun();
+    setStarted(false);
+    setDownload(0);
+    refreshModels();
+  };
+
+  /**
+   * Makes `id` the model of this window and starts it: prepared from the cache, or downloaded first — picking a
+   * model that is not on disk is the agreement to download it, in the settings list and in the question alike.
+   * The model it replaces stays on disk and is remembered, so a cancel or a delete can go back to it.
+   */
+  const switchModel = (id: ModelId): void => {
+    if (id === modelId && started && !modelError) return; // already the one running, or coming in
+    if (id !== modelId) previous.current = modelId;
+    setAskModel(null);
     setModelId(id);
     writeSetting(MODEL_KEY, id);
-    setAskModel(null);
     spawn(id);
+    refreshModels(); // the model switched away from may have been half downloaded
   };
 
   /** Yes to the download — of whichever model the question ended up offering, which is also the one kept. */
   const allowModel = (): void => {
-    if (askModel === null) return;
-    const id = askModel;
-    setAskModel(null);
-    setModelId(id);
-    writeSetting(MODEL_KEY, id);
-    spawn(id);
+    if (askModel !== null) switchModel(askModel);
   };
 
-  /** Removes one model's files. Rejects when the cache refused, and the window says so. */
+  /**
+   * The model in use goes away — its download cancelled, or its files deleted. The window goes back to the model
+   * it was on before, or else to any other on disk; with none left it keeps the choice and has no model.
+   */
+  const leave = (gone: ModelId): void => {
+    const back = [previous.current, ...MODEL_IDS].find((id) => id !== null && id !== gone && models[id] === 'ready');
+    if (back) switchModel(back);
+    else unload();
+  };
+
+  /** Abandons the download in flight and goes back to where the window was. */
+  const cancelDownload = (): void => {
+    if (modelId) leave(modelId);
+  };
+
+  /** Removes one model's files, and the model itself if it is the one in use. Rejects when the cache refused. */
   const forgetModel = async (id: ModelId): Promise<void> => {
     await deleteModel(id);
     setModels((current) => ({ ...current, [id]: 'none' }));
+    if (id === modelId) leave(id); // after the delete, so the cache read again is the one without the files
   };
 
   const modelStage: ModelStage = modelId === null
@@ -213,7 +243,9 @@ export function useWhisper(s: Strings, uiLang: UiLang, active: boolean) {
         ? 'failed'
         : model
           ? 'ready'
-          : download >= 100
+          // A model on disk is read through the same progress callback, so its percentage says nothing about
+          // the network: it is being prepared from the start.
+          : download >= 100 || models[modelId] === 'ready'
             ? 'preparing'
             : 'downloading';
 
@@ -234,7 +266,8 @@ export function useWhisper(s: Strings, uiLang: UiLang, active: boolean) {
     setAskModel,
     transcribe,
     restart,
-    chooseModel,
+    cancelDownload,
+    switchModel,
     allowModel,
     forgetModel,
   };

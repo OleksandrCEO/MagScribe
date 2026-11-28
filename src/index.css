@@ -185,3 +185,26 @@
     @apply font-sans;
     }
 }
+/*
+ * The scrollbar of every rounded box that scrolls: thin, no arrows, and its track kept off the rounded corners,
+ * which Chromium does not clip a scrollbar to. `scrollbar-width` must stay unset where this is used — once it is
+ * set, Chromium ignores the ::-webkit-scrollbar rules below.
+ */
+@utility scrollbar-inset {
+  &::-webkit-scrollbar {
+    width: 10px;
+  }
+  &::-webkit-scrollbar-track {
+    margin-block: 1rem;
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 9999px;
+    background-clip: padding-box;
+    background-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+  }
+}

@@ -26,7 +26,7 @@ import { API_CHUNK_S, MAX_BROWSER_DECODE, SAMPLE_RATE } from './pcm';
 import { MAX_PROMPT, type AiTask } from './prompts';
 import { AI_TASKS, cancelAi, runApi } from './summary';
 import { aiSettings, saveAiSettings } from './aiSettings';
-import { parseUpdate, rolesInUse, type AiSettings, type ApiCheck, type ApiRole } from './api';
+import { API_ROLES, parseUpdate, type AiSettings, type ApiRole } from './api';
 import { transcribeApi } from './speech';
 import { loginShellPath } from './executables';
 import { handleSquirrel } from './squirrel';
@@ -547,21 +547,21 @@ ipcMain.handle('ai:settings:set', (_event, update: unknown): { settings: AiSetti
 // «Перевірити»: one real request to each saved API in use, through the same code as the work
 // itself — a second of silence to the transcription (which also shows whether the model sends timestamps), a
 // one-word chat to the summary. Each failure is the same sentence the work would have shown.
-ipcMain.handle('ai:check', async (): Promise<ApiCheck> => {
+// «Перевірити» under one API: a second of silence to the transcription, a one-word chat to the summary. The error
+// in words, or null when it answered; the role comes from the window, so it is checked against the two there are.
+ipcMain.handle('ai:check', async (_event, raw: unknown): Promise<string | null> => {
+  const role = API_ROLES.find((value) => value === raw);
+  if (!role) throw new Error(`ai:check: unknown API ${String(raw)}`);
   const requests: Record<ApiRole, () => Promise<unknown>> = {
     speech: () => transcribeApi(new Float32Array(SAMPLE_RATE), null),
     summary: () => runApi('Reply with the single word OK.', 'ping'),
   };
-  const results: ApiCheck = [];
-  for (const task of rolesInUse(aiSettings())) {
-    try {
-      await requests[task]();
-      results.push({ task, error: null });
-    } catch (error) {
-      results.push({ task, error: error instanceof Error ? error.message : String(error) });
-    }
+  try {
+    await requests[role]();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
-  return results;
 });
 
 /**

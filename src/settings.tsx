@@ -1,5 +1,16 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { CheckIcon, XIcon } from 'lucide-react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { Autocomplete } from '@base-ui/react/autocomplete';
+import { Select } from '@base-ui/react/select';
+import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -8,7 +19,6 @@ import {
   rolesInUse,
   type AiSettings,
   type AiSettingsUpdate,
-  type ApiCheck,
   type ApiRole,
   type Connection,
   type SpeechEngine,
@@ -87,6 +97,10 @@ const paragraphs = (body: string[]): ReactNode =>
 
 type ModalProps = { open: boolean; title: string; close: string; onClose: () => void; children: ReactNode };
 
+// Where a dropdown's popup is rendered: inside the modal. A portal into <body> would sit under the <dialog>, which
+// lives in the top layer, and the modal's inertness would keep it from being clicked.
+const PopupHost = createContext<RefObject<HTMLDialogElement | null> | null>(null);
+
 /** The shell both windows share: a native <dialog>, so the backdrop, Esc and the focus trap come from the platform. */
 function Modal({ open, title, close, onClose, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -101,16 +115,16 @@ function Modal({ open, title, close, onClose, children }: ModalProps) {
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // React bubbles `close` up its own tree, so a dialog opened from inside this one would close it too.
+      onClose={(event) => event.target === ref.current && onClose()}
       // A click that lands on the dialog element itself landed on the backdrop — the content sits in the div.
       onClick={(event) => event.target === ref.current && onClose()}
       className={cn(
         'm-auto w-136 max-w-[calc(100%-3rem)] rounded-2xl border bg-card p-0 text-foreground',
-        'max-h-[85vh] overflow-y-auto [scrollbar-width:thin]',
         'shadow-[0_24px_64px_-24px_rgb(0_0_0/0.5)] backdrop:bg-black/35',
       )}
     >
-      <div className="flex flex-col gap-5 p-6">
+      <div className="flex max-h-[85vh] flex-col gap-5 overflow-y-auto p-6 scrollbar-inset">
         <div className="flex items-start justify-between gap-4">
           <h2 className="text-[15px] font-semibold">{title}</h2>
           <Button
@@ -124,7 +138,7 @@ function Modal({ open, title, close, onClose, children }: ModalProps) {
             <XIcon />
           </Button>
         </div>
-        {children}
+        <PopupHost value={ref}>{children}</PopupHost>
       </div>
     </dialog>
   );
@@ -137,66 +151,104 @@ type PickerProps = {
   recommended: ModelId;
   device: Device; // webgpu or wasm: together with fp16 it decides which download size is the real one here
   fp16: boolean;
-  busy: boolean; // a model is loading or working, so this is no moment to delete or swap it
+  busy: boolean; // a run is going on, so this is no moment to delete or swap the model
+  // The question picks a row and downloads on its own button; the settings window switches on the click, and a
+  // model that is not on disk starts downloading — which the row says on hover, so the click is not a surprise.
   onChange: (id: ModelId) => void;
-  onDelete?: (id: ModelId) => void; // only the settings window offers it; the first-run question has nothing to delete
+  onDelete?: (id: ModelId) => void; // only the settings window offers it, and with it the per-row controls
+  // The chosen model's download in flight, if any: its percentage stands where «Видалити» would, a cross on hover.
+  download?: { percent: number; onCancel: () => void } | null;
 };
 
 /** The two models, with what each would cost here. Used by the settings window and by the first-run question. */
-export function ModelPicker({ s, value, states, recommended, device, fp16, busy, onChange, onDelete }: PickerProps) {
+export function ModelPicker(props: PickerProps) {
+  const { s, value, states, recommended, device, fp16, busy, onChange, onDelete, download } = props;
   return (
     <div className="flex flex-col gap-1.5">
-      {MODEL_IDS.map((id) => (
-        <div
-          key={id}
-          className={cn(
-            'flex items-center gap-2 rounded-[10px] border px-3 py-2 transition-colors',
-            value === id ? 'border-foreground/40 bg-muted' : 'hover:bg-muted/40',
-          )}
-        >
-          <button
-            type="button"
-            aria-pressed={value === id}
-            disabled={busy}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-60"
-            onClick={() => onChange(id)}
+      {MODEL_IDS.map((id) => {
+        const fetching = download && id === value;
+        const hint = onDelete && !fetching && states[id] !== 'ready'; // the click would download it
+        return (
+          <div
+            key={id}
+            className={cn(
+              'flex items-center gap-2 rounded-[10px] border px-3 py-2 transition-colors',
+              value === id ? 'border-foreground/40 bg-muted' : 'hover:bg-muted/40',
+            )}
           >
-            {/* The tick, not the shading, is what says «this is the one in use» at a glance. */}
-            <CheckIcon className={cn('size-4 shrink-0', value === id ? 'opacity-100' : 'opacity-0')} />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-[13px] font-medium">
-                {MODELS[id].name}
-                {/* One note after the name: downloaded, leftovers of a quantisation we no longer use, or — for
-                    a model that is neither — the one this machine should take. */}
-                <span className="ml-2 text-[11px] font-normal text-muted-foreground">
-                  {states[id] === 'ready'
-                    ? s.model.downloaded
-                    : states[id] === 'stale'
-                      ? s.model.stale
-                      : id === recommended
-                        ? s.model.recommended
-                        : ''}
+            <button
+              type="button"
+              aria-pressed={value === id}
+              disabled={busy}
+              className="group flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-60"
+              onClick={() => onChange(id)}
+            >
+              {/* The tick, not the shading, is what says «this is the one in use» at a glance. */}
+              <CheckIcon className={cn('size-4 shrink-0', value === id ? 'opacity-100' : 'opacity-0')} />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-[13px] font-medium">
+                  {MODELS[id].name}
+                  {/* One note after the name: coming in right now, downloaded, part of a download that never
+                      finished, or — for a model that is none of these — the one this machine should take. */}
+                  <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+                    {fetching
+                      ? s.model.downloading
+                      : states[id] === 'ready'
+                        ? s.model.downloaded
+                        : states[id] === 'stale'
+                          ? s.model.stale
+                          : id === recommended
+                            ? s.model.recommended
+                            : ''}
+                  </span>
+                </span>
+                <span className="text-[11.5px] text-muted-foreground">
+                  {s.model[id]} · ≈ {formatSize(modelBytes(id, device, fp16), s)}
                 </span>
               </span>
-              <span className="text-[11.5px] text-muted-foreground">
-                {s.model[id]} · ≈ {formatSize(modelBytes(id, device, fp16), s)}
-              </span>
-            </span>
-          </button>
-          {/* Stale files are deletable too — they are the only way those megabytes ever leave the disk. */}
-          {onDelete && states[id] !== 'none' && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="shrink-0 text-muted-foreground"
-              disabled={busy}
-              onClick={() => onDelete(id)}
-            >
-              {s.settings.deleteModel}
-            </Button>
-          )}
-        </div>
-      ))}
+              {hint && (
+                <span
+                  className={cn(
+                    'ml-auto hidden shrink-0 px-2 text-xs font-medium text-muted-foreground',
+                    'group-hover:inline group-focus-visible:inline group-disabled:hidden',
+                  )}
+                >
+                  {s.settings.downloadModel}
+                </span>
+              )}
+            </button>
+            {/* A download in flight shows its percentage, a cross on hover; a model on disk can be deleted. */}
+            {fetching ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                title={s.ui.cancelDownload}
+                aria-label={s.ui.cancelDownload}
+                className="group w-12 shrink-0 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                onClick={download.onCancel}
+              >
+                <span className="tabular-nums group-hover:hidden group-focus-visible:hidden">
+                  {Math.round(download.percent)} %
+                </span>
+                <XIcon className="hidden size-3.5 group-hover:block group-focus-visible:block" />
+              </Button>
+            ) : (
+              onDelete &&
+              states[id] === 'ready' && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="shrink-0 text-muted-foreground"
+                  disabled={busy}
+                  onClick={() => onDelete(id)}
+                >
+                  {s.settings.deleteModel}
+                </Button>
+              )
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -232,6 +284,147 @@ function Choice<T extends string>({
   );
 }
 
+// The popup both dropdowns open: the app menu's look, positioned against the viewport so the modal's own scrolling
+// cannot clip it.
+const popupClass = cn(
+  'max-h-[min(18rem,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto rounded-xl border',
+  'bg-popover p-1.5 text-popover-foreground shadow-[0_18px_48px_-20px_rgb(0_0_0/0.55)] outline-hidden',
+  'scrollbar-inset',
+);
+const itemClass =
+  'flex cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] outline-hidden select-none ' +
+  'data-highlighted:bg-muted';
+
+type DropdownGroup<T> = { label?: string; options: { value: T; label: string }[] };
+
+/** One choice out of a list, as a dropdown: for a row with too many words to sit side by side. Groups are titled. */
+function Dropdown<T extends string>({
+  value,
+  groups,
+  onChange,
+}: {
+  value: T;
+  groups: DropdownGroup<T>[];
+  onChange: (value: T) => void;
+}) {
+  const host = useContext(PopupHost);
+  return (
+    <Select.Root
+      items={groups.flatMap(({ options }) => options)}
+      value={value}
+      onValueChange={(next) => next !== null && onChange(next)}
+    >
+      <Select.Trigger
+        className={cn(
+          'flex h-8 min-w-36 items-center justify-between gap-3 rounded-[10px] border bg-background pr-2 pl-3',
+          'text-[13px] outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50',
+        )}
+      >
+        <Select.Value />
+        <Select.Icon>
+          <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+        </Select.Icon>
+      </Select.Trigger>
+      <Select.Portal container={host}>
+        <Select.Positioner sideOffset={4} positionMethod="fixed" alignItemWithTrigger={false}>
+          <Select.Popup className={popupClass}>
+            <Select.List>
+              {groups.map(({ label, options }, index) => (
+                <Select.Group key={label ?? index} className="not-first:mt-1.5">
+                  {label ? (
+                    <Select.GroupLabel className="px-2.5 pt-1 pb-0.5 text-[11.5px] text-muted-foreground">
+                      {label}
+                    </Select.GroupLabel>
+                  ) : (
+                    index > 0 && <Select.Separator className="mx-1 mb-1.5 h-px bg-border" />
+                  )}
+                  {options.map((option) => (
+                    <Select.Item key={option.value} value={option.value} className={itemClass}>
+                      <Select.ItemText>{option.label}</Select.ItemText>
+                      <Select.ItemIndicator className="ml-auto">
+                        <CheckIcon className="size-3.5" />
+                      </Select.ItemIndicator>
+                    </Select.Item>
+                  ))}
+                </Select.Group>
+              ))}
+            </Select.List>
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
+  );
+}
+
+/**
+ * A model id: typed freely, or taken from the suggestions. A click opens the whole list — a plain datalist would
+ * show only what matches the id already in the field, which looks like there is nothing else — and the list is
+ * filtered only once something is typed.
+ */
+function ModelField({
+  value,
+  suggestions,
+  s,
+  onChange,
+  onBlur,
+}: {
+  value: string;
+  suggestions: { id: string; tier?: keyof Strings['settings']['tier'] }[];
+  s: Strings;
+  onChange: (value: string) => void;
+  onBlur: () => void;
+}) {
+  const host = useContext(PopupHost);
+  const [typed, setTyped] = useState(false); // something was typed since the list opened
+  const tiers = new Map(suggestions.map(({ id, tier }) => [id, tier]));
+  return (
+    <Autocomplete.Root
+      items={suggestions.map(({ id }) => id)}
+      value={value}
+      openOnInputClick
+      filter={typed ? undefined : null}
+      onOpenChange={(open) => open && setTyped(false)}
+      onValueChange={(next, details) => {
+        if (details.reason === 'input-change') setTyped(true);
+        onChange(next);
+      }}
+    >
+      <div className="relative">
+        <Autocomplete.Input
+          spellCheck={false}
+          onBlur={onBlur}
+          render={<Input className={cn(inputClass, 'pr-8')} />}
+        />
+        <Autocomplete.Trigger
+          aria-label={s.settings.apiModel}
+          className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-muted-foreground"
+        >
+          <ChevronDownIcon className="size-3.5" />
+        </Autocomplete.Trigger>
+      </div>
+      <Autocomplete.Portal container={host}>
+        <Autocomplete.Positioner sideOffset={4} positionMethod="fixed">
+          <Autocomplete.Popup className={cn(popupClass, 'data-empty:hidden')}>
+            <Autocomplete.List>
+              {(id: string) => {
+                const tier = tiers.get(id);
+                return (
+                  <Autocomplete.Item key={id} value={id} className={itemClass}>
+                    {id}
+                    {tier && (
+                      <span className="ml-auto text-[11.5px] text-muted-foreground">{s.settings.tier[tier]}</span>
+                    )}
+                  </Autocomplete.Item>
+                );
+              }}
+            </Autocomplete.List>
+          </Autocomplete.Popup>
+        </Autocomplete.Positioner>
+      </Autocomplete.Portal>
+    </Autocomplete.Root>
+  );
+}
+
 const inputClass = 'text-[13px] md:text-[13px] dark:bg-background';
 
 type Form = Pick<AiSettings, 'engine' | 'speech'> & { apis: Record<ApiRole, Connection> };
@@ -245,18 +438,23 @@ const formOf = ({ engine, speech, apis }: AiSettings): Form => ({
   },
 });
 
-/** A preset's address and its first model, or nothing at all for «Локально». */
+/** A preset's address and its first model, or nothing at all. */
 const fill = (preset: Provider | null): Connection =>
   preset ? { baseUrl: preset.baseUrl, model: preset.models[0]?.id ?? '' } : { baseUrl: '', model: '' };
 
-/** What «Локально» starts from: ollama for the summary; the transcription has no such server to point at. */
-const localFor = (role: ApiRole): Provider | null => (role === 'summary' ? LOCAL : null);
+/** Which API the transcription address is: Deepgram speaks a format of its own, anything else is OpenAI-compatible. */
+const speechFor = (baseUrl: string): SpeechEngine => {
+  try {
+    return /(^|\.)deepgram\.com$/.test(new URL(baseUrl).hostname) ? 'deepgram' : 'api';
+  } catch {
+    return 'api'; // not an address yet; main refuses it on its own
+  }
+};
 
 /** The form with the transcription on an API: the one set up before, or Deepgram when there is none. */
-const withApiSpeech = (form: Form, before: SpeechEngine): Form => {
-  const { baseUrl } = form.apis.speech;
-  if (!baseUrl) return { ...form, speech: 'deepgram', apis: { ...form.apis, speech: fill(DEEPGRAM) } };
-  return { ...form, speech: before !== 'whisper' ? before : baseUrl === DEEPGRAM.baseUrl ? 'deepgram' : 'api' };
+const withApiSpeech = (form: Form): Form => {
+  const speech = form.apis.speech.baseUrl ? form.apis.speech : fill(DEEPGRAM);
+  return { ...form, speech: speechFor(speech.baseUrl), apis: { ...form.apis, speech } };
 };
 
 type EnginesProps = {
@@ -266,26 +464,35 @@ type EnginesProps = {
   // The first-run form: the two engines and a key for each API, no addresses, models or «Перевірити».
   // `modelSize` labels the model's button, `onDone` gets what was saved.
   setup?: { modelSize: string; onDone: (settings: AiSettings) => void };
+  // The settings window's own parts, each shown only under the choice it belongs to: the model list with the
+  // local engine, the instructions with a summary engine that is on.
+  models?: ReactNode;
+  prompts?: ReactNode;
 };
+
+// What the key field shows for a stored key. No key holds this character, so it is stripped from whatever is typed.
+const KEY_MASK = '•'.repeat(16);
 
 /**
  * The engines for the transcription and for «Опрацювати» with the chapters, each API with its own preset, address,
- * model and key. Their settings live in main, the keys with them, so the form is loaded on every open and saved
- * with a button: the key fields are write-only, and half-typed values are no setting.
+ * model and key. Their settings live in main, the keys with them, so the form is loaded on every open and stored as
+ * it goes — a choice at once, a field when it is left; the key fields are write-only.
  */
-function EnginesSection({ s, open, busy, setup }: EnginesProps) {
+function EnginesSection({ s, open, busy, setup, models, prompts }: EnginesProps) {
   const [saved, setSaved] = useState<AiSettings | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [keys, setKeys] = useState<Record<ApiRole, string>>({ speech: '', summary: '' });
   const [error, setError] = useState<string | null>(null);
-  const [check, setCheck] = useState<ApiCheck | 'running' | null>(null);
+  // Each API's «Перевірити»: running, or what it answered — the error in words, or null for an answer.
+  const [checks, setChecks] = useState<Partial<Record<ApiRole, 'running' | { error: string | null }>>>({});
+  const [resetting, setResetting] = useState(false); // «Скинути» on the transcription API asks first
 
   const show = (settings: AiSettings): void => {
     setSaved(settings);
     setForm(formOf(settings));
     setKeys({ speech: '', summary: '' });
     setError(null);
-    setCheck(null);
+    setChecks({});
   };
 
   useEffect(() => {
@@ -299,21 +506,47 @@ function EnginesSection({ s, open, busy, setup }: EnginesProps) {
     else show(answer.settings);
   };
 
-  const runCheck = async (): Promise<void> => {
-    setCheck('running');
-    setCheck(await window.api.checkApi());
-  };
-
   if (!saved || !form) return null;
-  const inUse = rolesInUse(form);
   const dirty = keys.speech !== '' || keys.summary !== '' || JSON.stringify(form) !== JSON.stringify(formOf(saved));
 
-  const save = (): void => {
+  /** The form as an update: a typed key goes with the API it was typed for, if that API is in use. */
+  const updateOf = (next: Form): AiSettingsUpdate => {
     const withKey = (role: ApiRole) => ({
-      ...form.apis[role],
-      ...(inUse.includes(role) && keys[role] && { key: keys[role] }),
+      ...next.apis[role],
+      ...(rolesInUse(next).includes(role) && keys[role] && { key: keys[role] }),
     });
-    void submit({ ...form, apis: { speech: withKey('speech'), summary: withKey('summary') } });
+    const speech = next.speech === 'whisper' ? 'whisper' : speechFor(next.apis.speech.baseUrl);
+    return { ...next, speech, apis: { speech: withKey('speech'), summary: withKey('summary') } };
+  };
+
+  /**
+   * Stores the form as it stands — on every choice, and when a field is left; the first-run form waits for its
+   * «Готово» instead. An API still missing its address or model is not stored yet: it could not run, and the field
+   * it lacks is right there on screen.
+   */
+  const persist = async (next: Form): Promise<void> => {
+    if (setup) return;
+    if (!rolesInUse(next).every((role) => next.apis[role].baseUrl.trim() && next.apis[role].model.trim())) return;
+    await submit(updateOf(next));
+  };
+
+  /** A choice: shown and stored at once. */
+  const change = (next: Form): void => {
+    setForm(next);
+    void persist(next);
+  };
+
+  /** A field left behind: stored if anything in the form changed. */
+  const leave = (): void => {
+    if (dirty) void persist(form);
+  };
+
+  // A field still in focus is stored first: what is checked is always what is stored.
+  const runCheck = async (role: ApiRole): Promise<void> => {
+    setChecks((current) => ({ ...current, [role]: 'running' }));
+    if (dirty) await persist(form);
+    const error = await window.api.checkApi(role);
+    setChecks((current) => ({ ...current, [role]: { error } }));
   };
 
   // What is saved, not what is typed: forgetting a key must not store a half-edited form.
@@ -322,26 +555,44 @@ function EnginesSection({ s, open, busy, setup }: EnginesProps) {
     void submit({ ...kept, apis: { ...kept.apis, [role]: { ...kept.apis[role], key: '' } } });
   };
 
-  const pick = (role: ApiRole, preset: Provider | null): void =>
-    setForm({
-      ...form,
-      ...(role === 'speech' && { speech: preset ? 'deepgram' : 'api' }),
-      apis: { ...form.apis, [role]: fill(preset ?? localFor(role)) },
-    });
+  // The summary engine and, for an API, its preset in one value: `claude`, `codex`, `off`, or `api:<preset name>`,
+  // with an empty name for «Свій сервер».
+  const summaryPreset = SUMMARY_PROVIDERS.find(({ baseUrl }) => baseUrl === form.apis.summary.baseUrl) ?? null;
+  const summaryChoice = form.engine === 'api' ? `api:${summaryPreset?.name ?? ''}` : form.engine;
 
-  /** One engine's API: the preset (or «Локально»), the address, the model with the preset's suggestions, the key. */
+  /**
+   * The summary engine picked from the list. An API preset brings its address and first model, unless the form
+   * is already on that address; «Свій сервер» keeps an address of its own that is already there, and starts from
+   * ollama otherwise.
+   */
+  const chooseSummary = (choice: string): void => {
+    if (!choice.startsWith('api:')) {
+      const engine = AI_ENGINES.find((value) => value !== 'api' && value === choice);
+      if (engine) change({ ...form, engine });
+      return;
+    }
+    const preset = SUMMARY_PROVIDERS.find(({ name }) => `api:${name}` === choice) ?? null;
+    const current = form.apis.summary;
+    const keep = preset ? current.baseUrl === preset.baseUrl : Boolean(current.baseUrl) && summaryPreset === null;
+    change({ ...form, engine: 'api', apis: { ...form.apis, summary: keep ? current : fill(preset ?? LOCAL) } });
+  };
+
+  // The transcription API as Deepgram ships it: what «Скинути» brings back.
+  const deepgram = fill(DEEPGRAM);
+  const speechDefault = (): void => {
+    setResetting(false);
+    change({ ...form, apis: { ...form.apis, speech: deepgram } });
+  };
+
+  /**
+   * One engine's API: the address, the model, the key. The summary has presets to pick from, each with suggested
+   * models; the transcription has one address to start from, Deepgram, and the rest is typed.
+   */
   const connection = (role: ApiRole): ReactNode => {
     const value = form.apis[role];
-    const presets = role === 'speech' ? [DEEPGRAM] : SUMMARY_PROVIDERS;
-    const preset =
-      role === 'speech'
-        ? form.speech === 'deepgram'
-          ? DEEPGRAM
-          : null
-        : (SUMMARY_PROVIDERS.find(({ baseUrl }) => baseUrl === value.baseUrl) ?? null);
     const stored = saved.apis[role];
-    const list = `${role}-models`;
-    const field = (name: keyof Connection, label: string, input: ReactNode): ReactNode => (
+    const result = checks[role] === 'running' ? undefined : checks[role];
+    const field = (name: string, label: string, input: ReactNode): ReactNode => (
       <label key={name} className="flex flex-col gap-1">
         <span className="text-xs text-muted-foreground">{label}</span>
         {input}
@@ -352,134 +603,172 @@ function EnginesSection({ s, open, busy, setup }: EnginesProps) {
       placeholder,
       spellCheck: false,
       className: inputClass,
-      onChange: (event: ChangeEvent<HTMLInputElement>) =>
-        setForm({ ...form, apis: { ...form.apis, [role]: { ...value, [name]: event.target.value } } }),
+      onBlur: leave,
+      onChange: (event: ChangeEvent<HTMLInputElement>) => edit(name, event.target.value),
     });
+    const edit = (name: keyof Connection, text: string): void =>
+      setForm({ ...form, apis: { ...form.apis, [role]: { ...value, [name]: text } } });
 
     return (
-      <div className="flex flex-col gap-2.5 border-l-2 pl-3">
-        {/* The first-run form already said «Deepgram» on the engine row. */}
-        {!(setup && role === 'speech') && (
-          <Choice
-            value={preset?.name ?? ''}
-            options={[
-              ...presets.map(({ name }) => ({ value: name, label: name })),
-              { value: '', label: s.settings.custom },
-            ]}
-            onChange={(name) => pick(role, presets.find((candidate) => candidate.name === name) ?? null)}
-          />
-        )}
+      <div className="flex flex-col gap-2.5">
         {!setup && (
           <p className="text-xs leading-[1.55] text-muted-foreground">
             {rich(role === 'speech' ? s.settings.speechHint : s.settings.summaryHint)}
           </p>
         )}
-        {!setup && field('baseUrl', s.settings.baseUrl, <Input {...text('baseUrl', 'https://…/v1')} />)}
+        {!setup && field(
+          'baseUrl',
+          s.settings.baseUrl,
+          <Input {...text('baseUrl', role === 'speech' ? deepgram.baseUrl : 'https://…/v1')} />,
+        )}
         {!setup && field(
           'model',
           role === 'speech' ? s.settings.speechModel : s.settings.apiModel,
-          <>
-            {/* The preset's models as suggestions; any other id can still be typed. */}
-            <Input list={list} {...text('model')} />
-            <datalist id={list}>
-              {(preset ?? localFor(role))?.models.map(({ id, tier }) => (
-                <option key={id} value={id} label={tier && s.settings.tier[tier]} />
-              ))}
-            </datalist>
-          </>,
+          role === 'speech' ? (
+            <Input {...text('model', deepgram.model)} />
+          ) : (
+            // The preset's models as suggestions; any other id can still be typed.
+            <ModelField
+              s={s}
+              value={value.model}
+              suggestions={(summaryPreset ?? LOCAL).models}
+              onChange={(model) => edit('model', model)}
+              onBlur={leave}
+            />
+          ),
         )}
-        <label className="flex flex-col gap-1">
-          <span className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-            {s.settings.apiKey}
-            {stored.hasKey && (
-              <Button variant="ghost" size="xs" className="-my-1 text-muted-foreground" onClick={() => forget(role)}>
-                {s.settings.forgetKey}
+        {/* «Забути ключ» sits beside the label, not in it: a click on a label goes to its first button. */}
+        <div className="relative">
+          {field(
+            'key',
+            s.settings.apiKey,
+            <Input
+              type="password"
+              autoComplete="off"
+              // Main keeps a key per address, and this one is the stored address's: dots while nothing new is typed.
+              // They are a constant, never the key, which does not leave main; whatever is typed over them replaces it.
+              value={keys[role] || (stored.hasKey && value.baseUrl === stored.baseUrl ? KEY_MASK : '')}
+              placeholder={setup ? s.setup.keyLater : s.settings.keyNone}
+              className={inputClass}
+              onFocus={(event) => event.target.select()}
+              onBlur={leave}
+              onChange={(event) => setKeys({ ...keys, [role]: event.target.value.replaceAll(KEY_MASK[0], '') })}
+            />,
+          )}
+          {stored.hasKey && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="absolute -top-1 right-0 text-muted-foreground"
+              onClick={() => forget(role)}
+            >
+              {s.settings.forgetKey}
+            </Button>
+          )}
+        </div>
+        {!setup && (
+          <div className="flex items-center gap-x-1 gap-y-1.5 flex-wrap">
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={busy || checks[role] === 'running'}
+              onClick={() => void runCheck(role)}
+            >
+              {checks[role] === 'running' ? s.settings.checking : s.settings.check}
+            </Button>
+            {/* Only once there is something to bring back, like «Скинути» on the instructions. */}
+            {role === 'speech' && JSON.stringify(value) !== JSON.stringify(deepgram) && (
+              <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setResetting(true)}>
+                {s.settings.reset}
               </Button>
             )}
-          </span>
-          <Input
-            type="password"
-            autoComplete="off"
-            value={keys[role]}
-            // A new address drops the stored key on save, so it is «saved» only while the address is the same.
-            placeholder={
-              stored.hasKey && value.baseUrl === stored.baseUrl
-                ? s.settings.keySaved
-                : setup
-                  ? s.setup.keyLater
-                  : s.settings.keyNone
-            }
-            className={inputClass}
-            onChange={(event) => setKeys({ ...keys, [role]: event.target.value })}
-          />
-        </label>
+            <p
+              className={cn(
+                'ml-2 text-xs leading-[1.55]',
+                result?.error ? 'basis-full ml-0 text-destructive' : 'text-muted-foreground',
+              )}
+              aria-live="polite"
+            >
+              {result && (result.error ?? s.settings.checkOk)}
+            </p>
+          </div>
+        )}
       </div>
     );
   };
 
+  // Each engine with what it brings along is a section of its own; the sections stand further apart than the rows
+  // inside them, so the eye can tell where one ends.
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex items-center justify-between gap-4">
-        <span className="text-[13px] font-medium">{s.settings.speechEngine}</span>
-        <Choice
-          value={form.speech === 'whisper' ? 'whisper' : 'api'}
-          options={[
-            { value: 'whisper', label: setup ? s.setup.model(setup.modelSize) : s.settings.speechEngines.whisper },
-            // With nothing set up yet, the API is Deepgram (withApiSpeech), so the first run names it.
-            { value: 'api', label: setup ? DEEPGRAM.name : s.settings.speechEngines.api },
-          ]}
-          onChange={(value) =>
-            setForm(value === 'whisper' ? { ...form, speech: 'whisper' } : withApiSpeech(form, saved.speech))
-          }
-        />
+    <div className="flex flex-col gap-7">
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[13px] font-medium">{s.settings.speechEngine}</span>
+          <Choice
+            value={form.speech === 'whisper' ? 'whisper' : 'api'}
+            options={[
+              { value: 'whisper', label: setup ? s.setup.model(setup.modelSize) : s.settings.speechEngines.whisper },
+              // With nothing set up yet, the API is Deepgram (withApiSpeech), so the first run names it.
+              { value: 'api', label: setup ? DEEPGRAM.name : s.settings.speechEngines.api },
+            ]}
+            onChange={(value) => change(value === 'whisper' ? { ...form, speech: 'whisper' } : withApiSpeech(form))}
+          />
+        </div>
+        {form.speech === 'whisper' ? models : connection('speech')}
       </div>
-      {form.speech !== 'whisper' && connection('speech')}
-      <div className="flex items-center justify-between gap-4">
-        <span className="text-[13px] font-medium">{s.settings.aiEngine}</span>
-        <Choice
-          value={form.engine}
-          options={AI_ENGINES.map((value) => ({ value, label: s.settings.engines[value] }))}
-          // An API with nothing set up starts on the first preset, as the first-run form has no address field.
-          onChange={(engine) =>
-            setForm({
-              ...form,
-              engine,
-              ...(engine === 'api' &&
-                !form.apis.summary.baseUrl && { apis: { ...form.apis, summary: fill(SUMMARY_PROVIDERS[0]) } }),
-            })
-          }
-        />
-      </div>
-      {form.engine === 'api' && connection('summary')}
 
-      {error && <p className="text-xs leading-[1.55] text-destructive">{error}</p>}
-      {Array.isArray(check) &&
-        check.map(({ task, error: failure }) => (
-          <p
-            key={task}
-            className={cn('text-xs leading-[1.55]', failure ? 'text-destructive' : 'text-muted-foreground')}
-          >
-            {task === 'speech' ? s.settings.speechEngine : s.settings.aiEngine}: {failure ?? s.settings.checkOk}
-          </p>
-        ))}
-      {/* Unsaved changes are saved first; what is checked is always what is stored. */}
-      {dirty || setup ? (
-        <Button size="sm" className="self-end px-3" onClick={save}>
-          {setup ? s.setup.done : s.settings.save}
-        </Button>
-      ) : (
-        inUse.length > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="self-end px-3"
-            disabled={busy || check === 'running'}
-            onClick={() => void runCheck()}
-          >
-            {check === 'running' ? s.settings.checking : s.settings.check}
-          </Button>
-        )
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[13px] font-medium">{s.settings.aiEngine}</span>
+          <Dropdown
+            value={summaryChoice}
+            groups={[
+              {
+                label: s.settings.engineGroups.cli,
+                options: [
+                  { value: 'claude', label: s.settings.engines.claude },
+                  { value: 'codex', label: s.settings.engines.codex },
+                ],
+              },
+              {
+                label: s.settings.engineGroups.api,
+                options: [
+                  ...SUMMARY_PROVIDERS.map(({ name }) => ({ value: `api:${name}`, label: name })),
+                  { value: 'api:', label: s.settings.custom },
+                ],
+              },
+              { options: [{ value: 'off', label: s.settings.engines.off }] },
+            ]}
+            onChange={chooseSummary}
+          />
+        </div>
+        {form.engine === 'api' && connection('summary')}
+      </div>
+
+      {(error || setup) && (
+        <div className="flex flex-col gap-2.5">
+          {error && <p className="text-xs leading-[1.55] text-destructive">{error}</p>}
+          {setup && (
+            <Button size="sm" className="self-end px-3" onClick={() => void submit(updateOf(form))}>
+              {s.setup.done}
+            </Button>
+          )}
+        </div>
       )}
+
+      {form.engine !== 'off' && prompts}
+
+      <ConfirmDialog
+        open={resetting}
+        title={s.speechReset.title}
+        cancel={s.speechReset.cancel}
+        confirm={s.speechReset.confirm}
+        close={s.ui.close}
+        body={s.speechReset.body(deepgram.baseUrl, deepgram.model)}
+        tone="default"
+        onConfirm={speechDefault}
+        onClose={() => setResetting(false)}
+      />
     </div>
   );
 }
@@ -494,10 +783,10 @@ type SettingsProps = {
   recommended: ModelId;
   device: Device;
   fp16: boolean;
-  modelBusy: boolean; // the model is loading or working: swapping or deleting it mid-run is nobody's intent
   busy: boolean; // any run, the model's or the API's
   onModel: (id: ModelId) => void;
   onDeleteModel: (id: ModelId) => void;
+  download: PickerProps['download'];
   prompts: Prompts;
   onPrompts: (prompts: Prompts) => void;
   onClose: () => void;
@@ -513,17 +802,17 @@ export function SettingsDialog({
   recommended,
   device,
   fp16,
-  modelBusy,
   busy,
   onModel,
   onDeleteModel,
+  download,
   prompts,
   onPrompts,
   onClose,
 }: SettingsProps) {
   return (
     <Modal open={open} title={s.ui.settings} close={s.ui.close} onClose={onClose}>
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-7">
         <div className="flex items-center justify-between gap-4">
           <span className="text-[13px] font-medium">{s.settings.language}</span>
           {/* Two languages, so a pair of buttons says it all; the first one picked is the system's own. */}
@@ -534,54 +823,60 @@ export function SettingsDialog({
           />
         </div>
 
-        <div className="flex flex-col gap-2">
-          <span className="text-[13px] font-medium">{s.settings.model}</span>
-          <ModelPicker
-            s={s}
-            value={model}
-            states={states}
-            recommended={recommended}
-            device={device}
-            fp16={fp16}
-            busy={modelBusy}
-            onChange={onModel}
-            onDelete={onDeleteModel}
-          />
-        </div>
+        <EnginesSection
+          s={s}
+          open={open}
+          busy={busy}
+          models={
+            <ModelPicker
+              s={s}
+              value={model}
+              states={states}
+              recommended={recommended}
+              device={device}
+              fp16={fp16}
+              busy={busy}
+              onChange={onModel}
+              onDelete={onDeleteModel}
+              download={download}
+            />
+          }
+          prompts={
+            <div className="flex flex-col gap-4">
+              <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.promptsHint}</p>
 
-        <EnginesSection s={s} open={open} busy={busy} />
-
-        <div className="flex flex-col gap-4">
-          <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.promptsHint}</p>
-
-          {PROMPT_FIELDS.map(({ task }) => (
-            <div key={task} className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-[13px] font-medium">{s.settings.prompt[task]}</span>
-                {/* Nothing to reset while the text is still ours, so the button only shows up once it is not. */}
-                {prompts[task] !== DEFAULT_PROMPTS[task] && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="-my-1 text-muted-foreground"
-                    onClick={() => onPrompts({ ...prompts, [task]: DEFAULT_PROMPTS[task] })}
-                  >
-                    {s.settings.reset}
-                  </Button>
-                )}
-              </div>
-              <Textarea
-                value={prompts[task]}
-                spellCheck={false}
-                onChange={(event) => onPrompts({ ...prompts, [task]: event.target.value })}
-                className={cn(
-                  'field-sizing-fixed h-44 resize-none text-[12.5px] leading-[1.5] md:text-[12.5px]',
-                  '[scrollbar-width:thin] dark:bg-background',
-                )}
-              />
+              {PROMPT_FIELDS.map(({ task }) => (
+                <div key={task} className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[13px] font-medium">{s.settings.prompt[task]}</span>
+                    {/* Nothing to reset while the text is still ours, so the button only shows up once it is not. */}
+                    {prompts[task] !== DEFAULT_PROMPTS[task] && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="-my-1 text-muted-foreground"
+                        onClick={() => onPrompts({ ...prompts, [task]: DEFAULT_PROMPTS[task] })}
+                      >
+                        {s.settings.reset}
+                      </Button>
+                    )}
+                  </div>
+                  <Textarea
+                    value={prompts[task]}
+                    spellCheck={false}
+                    onChange={(event) => onPrompts({ ...prompts, [task]: event.target.value })}
+                    className={cn(
+                      // Grows with the text (`field-sizing: content`) up to 20 lines, then scrolls with no bar drawn.
+                      'max-h-[calc(20lh+1rem+2px)] resize-none text-[12.5px] leading-[1.5]',
+                      'md:text-[12.5px]',
+                      'scrollbar-inset dark:bg-background',
+                    )}
+                  />
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          }
+        />
       </div>
     </Modal>
   );

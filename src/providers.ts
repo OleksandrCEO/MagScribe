@@ -1,7 +1,7 @@
 /**
  * The presets in the settings window: an address and the models worth suggesting, the first one filled in. Any
- * other model can be typed by hand, and «Локально» takes any address. Model ids and addresses checked against each
- * provider's documentation on 28.10.2026; they change, so this is the file to update. No prices here — they
+ * other model can be typed by hand, and «Свій сервер» takes any address. Model ids and addresses checked against
+ * each provider's documentation on 28.11.2026; they change, so this is the file to update. No prices here — they
  * would go stale in the interface.
  */
 
@@ -25,8 +25,8 @@ export const SUMMARY_PROVIDERS: Provider[] = [
     models: [
       { id: 'gpt-6-luna', tier: 'cheap' },
       { id: 'gpt-6.1-terra', tier: 'cheap' },
-      { id: 'gpt-6.1-sol', tier: 'smart' },
-      { id: 'gpt-6-astra', tier: 'smart' },
+      { id: 'gpt-6.2-sol', tier: 'smart' },
+      { id: 'gpt-6.2-astra', tier: 'smart' },
     ],
   },
   {
@@ -47,7 +47,8 @@ export const SUMMARY_PROVIDERS: Provider[] = [
     models: [
       { id: 'gemini-3.8-flash', tier: 'cheap' },
       { id: 'gemini-3.5-flash-lite', tier: 'cheap' },
-      { id: 'gemini-3.1-pro-preview', tier: 'smart' },
+      { id: 'gemini-4-hydrogen', tier: 'smart' },
+      { id: 'gemini-4-neon', tier: 'smart' },
     ],
   },
   {
@@ -72,16 +73,20 @@ export const SUMMARY_PROVIDERS: Provider[] = [
 ];
 
 /**
- * «Локально» for the summary: ollama's address and models. Any other local server (LM Studio, llama.cpp, vLLM) is
- * its own address typed in.
+ * «Свій сервер» for the summary starts from ollama: its address and one or two models of each popular family, the
+ * one filled in first. Tags as ollama.com lists them on 28.11.2026; download sizes from ~7 GB (e4b) to ~23 GB.
+ * Any other local server (LM Studio, llama.cpp, vLLM) is its own address typed in.
  */
 export const LOCAL: Provider = {
   name: 'ollama',
   baseUrl: 'http://localhost:11434/v1',
   models: [
+    { id: 'gemma4:26b' },
     { id: 'gemma4:e4b', tier: 'light' },
-    { id: 'llama3.2:3b', tier: 'light' },
-    { id: 'gemma4:31b', tier: 'smart' },
-    { id: 'gpt-oss:20b', tier: 'smart' },
+    { id: 'qwen3.6:35b-a3b' },
+    { id: 'qwen3.6:27b' },
+    { id: 'mistral-small3.2' },
+    { id: 'glm-4.7-flash' },
+    { id: 'gpt-oss:20b' },
   ],
 };

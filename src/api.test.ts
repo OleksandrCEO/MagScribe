@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   deepgramPath,
   errorDetail,
+  keyFor,
   parseBaseUrl,
   parseUpdate,
   readDeepgram,
@@ -10,6 +11,7 @@ import {
   readSegments,
   rolesInUse,
   storedApis,
+  updateKeys,
 } from './api.ts';
 
 test('parseBaseUrl takes https anywhere and http only on this machine', () => {
@@ -78,7 +80,8 @@ test('rolesInUse names the APIs the chosen engines call', () => {
   assert.deepEqual(rolesInUse({ engine: 'claude', speech: 'api' }), ['speech']);
 });
 
-test('storedApis turns the one shared API of 0.8.7 into two with the same address and key', () => {
+test('storedApis keeps the keys of older files as the keys of their addresses', () => {
+  // Up to 0.8.7 both engines shared one address and one key.
   const old = {
     engine: 'api',
     speech: 'api',
@@ -88,19 +91,41 @@ test('storedApis turns the one shared API of 0.8.7 into two with the same addres
     key: 'Q0lQSA==',
   };
   assert.deepEqual(storedApis(old), {
-    speech: { baseUrl: 'https://api.openai.com/v1', model: 'w', key: 'Q0lQSA==' },
-    summary: { baseUrl: 'https://api.openai.com/v1', model: 'gpt', key: 'Q0lQSA==' },
+    apis: {
+      speech: { baseUrl: 'https://api.openai.com/v1', model: 'w' },
+      summary: { baseUrl: 'https://api.openai.com/v1', model: 'gpt' },
+    },
+    keys: { 'https://api.openai.com/v1': 'Q0lQSA==' },
   });
-  const current = { apis: { speech: { baseUrl: 'https://api.deepgram.com/v1', model: 'nova-3', key: 'a' } } };
-  assert.deepEqual(storedApis(current), {
-    speech: { baseUrl: 'https://api.deepgram.com/v1', model: 'nova-3', key: 'a' },
-    summary: { baseUrl: '', model: '', key: null },
+  // Up to 0.9.8 the key sat next to its API.
+  const perApi = { apis: { speech: { baseUrl: 'https://api.deepgram.com/v1', model: 'nova-3', key: 'a' } } };
+  assert.deepEqual(storedApis(perApi), {
+    apis: { speech: { baseUrl: 'https://api.deepgram.com/v1', model: 'nova-3' }, summary: { baseUrl: '', model: '' } },
+    keys: { 'https://api.deepgram.com/v1': 'a' },
   });
   // A hand-edited file: an address main would not send a key to is dropped, odd values become nothing.
-  assert.deepEqual(storedApis({ apis: { speech: { baseUrl: 'http://evil.com', model: 1, key: 2 }, summary: 'x' } }), {
-    speech: { baseUrl: '', model: '', key: null },
-    summary: { baseUrl: '', model: '', key: null },
-  });
+  const evil = {
+    apis: { speech: { baseUrl: 'http://evil.com', model: 1, key: 2 }, summary: 'x' },
+    keys: { 'http://evil.com': 'k' },
+  };
+  assert.deepEqual(storedApis(evil), { apis: { speech: off, summary: off }, keys: {} });
+});
+
+test('a key belongs to its address: another provider and back finds it again, and it goes nowhere else', () => {
+  const encrypt = (key: string): string => `enc:${key}`;
+  const openai = { baseUrl: 'https://api.openai.com/v1', model: 'gpt' };
+  const gemini = { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'g' };
+
+  const typed = updateKeys({}, { speech: off, summary: { ...openai, key: 'sk' } }, encrypt);
+  assert.deepEqual(typed, { [openai.baseUrl]: 'enc:sk' });
+  // Switched to Gemini: no key there, and the OpenAI one is still kept.
+  const moved = updateKeys(typed, { speech: off, summary: gemini }, encrypt);
+  assert.equal(keyFor({ apis: { speech: off, summary: gemini }, keys: moved }, 'summary'), null);
+  assert.equal(keyFor({ apis: { speech: off, summary: openai }, keys: moved }, 'summary'), 'enc:sk');
+  // «Забути ключ» forgets the key of that address only.
+  assert.deepEqual(updateKeys(moved, { speech: off, summary: { ...openai, key: '' } }, encrypt), {});
+  // A key with no address has nowhere to belong.
+  assert.deepEqual(updateKeys({}, { speech: { ...off, key: 'sk' }, summary: off }, encrypt), {});
 });
 
 test('readReply takes the first choice and nothing else', () => {

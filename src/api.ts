@@ -32,11 +32,12 @@ export type AiSettings = Engines & { apis: Record<ApiRole, Connection & { hasKey
 /** What the settings window sends. A `key` left out keeps the stored one, an empty one forgets it. */
 export type AiSettingsUpdate = Engines & { apis: Record<ApiRole, Connection & { key?: string }> };
 
-/** What main keeps: the key as safeStorage ciphertext in base64, or null. */
-export type StoredApis = Record<ApiRole, Connection & { key: string | null }>;
-
-/** What «Перевірити» found: one entry per API in use, with the error in words or null when it answered. */
-export type ApiCheck = { task: ApiRole; error: string | null }[];
+/**
+ * What main keeps: the two APIs, and the keys by the address each was typed for (safeStorage ciphertext, base64).
+ * Switching to another provider and back finds its key again, and a key is only ever looked up by the address the
+ * request goes to, so it cannot be redirected anywhere else.
+ */
+export type StoredApis = { apis: Record<ApiRole, Connection>; keys: Record<string, string> };
 
 /** The APIs these engines call, in the order «Перевірити» tries them. */
 export const rolesInUse = ({ engine, speech }: Engines): ApiRole[] =>
@@ -98,26 +99,54 @@ export const parseUpdate = (raw: unknown): AiSettingsUpdate => {
 };
 
 /**
- * The APIs out of engines.json as it was read, shape-checked. Up to 0.8.7 both engines shared one address and one
- * key, with `model` and `speechModel` side by side: such a file becomes two APIs with that address and that key,
- * so nothing has to be typed again. The ciphertext is copied as it is — the same safeStorage opens both.
+ * The APIs and the keys out of engines.json as it was read, shape-checked. Older files kept one key per API, next
+ * to its address — up to 0.8.7 even one address and one key for both engines, with `model` and `speechModel` side
+ * by side; such a key becomes the key of its address, so nothing has to be typed again. The ciphertext is copied as
+ * it is — the same safeStorage opens it. An address main would not send a key to keeps no key.
  */
 export const storedApis = (saved: Record<string, unknown>): StoredApis => {
-  const read = (raw: unknown): Connection & { key: string | null } => {
+  const keys: Record<string, string> = {};
+  const remember = (address: unknown, key: unknown): void => {
+    const url = typeof address === 'string' ? parseBaseUrl(address) : null;
+    if (url && typeof key === 'string') keys[url] = key;
+  };
+  Object.entries(fieldsOf(saved.keys)).forEach(([address, key]) => remember(address, key));
+
+  const read = (raw: unknown): Connection => {
     const { baseUrl, model, key } = fieldsOf(raw);
+    remember(baseUrl, key);
     return {
       baseUrl: typeof baseUrl === 'string' ? (parseBaseUrl(baseUrl) ?? '') : '',
       model: typeof model === 'string' ? model : '',
-      key: typeof key === 'string' ? key : null,
     };
   };
   if (saved.apis !== undefined) {
     const apis = fieldsOf(saved.apis);
-    return { speech: read(apis.speech), summary: read(apis.summary) };
+    return { apis: { speech: read(apis.speech), summary: read(apis.summary) }, keys };
   }
   const { baseUrl, key, model, speechModel } = saved;
-  return { speech: read({ baseUrl, key, model: speechModel }), summary: read({ baseUrl, key, model }) };
+  return { apis: { speech: read({ baseUrl, key, model: speechModel }), summary: read({ baseUrl, key, model }) }, keys };
 };
+
+/** The keys after an update: a typed key is kept for the address it came with, an empty one forgets that address's. */
+export const updateKeys = (
+  keys: Record<string, string>,
+  apis: AiSettingsUpdate['apis'],
+  encrypt: (key: string) => string,
+): Record<string, string> => {
+  const next = { ...keys };
+  for (const role of API_ROLES) {
+    const { baseUrl, key } = apis[role];
+    if (!baseUrl || key === undefined) continue;
+    if (key === '') delete next[baseUrl];
+    else next[baseUrl] = encrypt(key);
+  }
+  return next;
+};
+
+/** The key stored for the address an API points at, or null. */
+export const keyFor = ({ apis, keys }: StoredApis, role: ApiRole): string | null =>
+  Object.hasOwn(keys, apis[role].baseUrl) ? keys[apis[role].baseUrl] : null;
 
 /** The body of a chat completion: the instruction as the system message, the transcript as the user's. */
 export const chatRequest = (model: string, prompt: string, input: string) => ({

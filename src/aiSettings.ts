@@ -9,8 +9,10 @@ import path from 'node:path';
 import {
   AI_ENGINES,
   API_ROLES,
+  keyFor,
   SPEECH_ENGINES,
   storedApis,
+  updateKeys,
   type AiSettings,
   type AiSettingsUpdate,
   type ApiRole,
@@ -18,7 +20,7 @@ import {
 } from './api';
 import { t } from './i18n';
 
-type Stored = Pick<AiSettings, 'engine' | 'speech'> & { apis: StoredApis };
+type Stored = Pick<AiSettings, 'engine' | 'speech'> & StoredApis;
 
 const settingsFile = (): string => path.join(app.getPath('userData'), 'engines.json');
 
@@ -33,23 +35,21 @@ const readStored = (): Stored => {
   return {
     engine: AI_ENGINES.find((value) => value === saved?.engine) ?? 'claude',
     speech: SPEECH_ENGINES.find((value) => value === saved?.speech) ?? 'whisper',
-    apis: storedApis(typeof saved === 'object' && saved !== null ? saved : {}),
+    ...storedApis(typeof saved === 'object' && saved !== null ? saved : {}),
   };
 };
 
 /** The settings as the window may see them. */
 export const aiSettings = (): AiSettings => {
-  const { engine, speech, apis } = readStored();
-  const visible = (role: ApiRole) => {
-    const { key, ...connection } = apis[role];
-    return { ...connection, hasKey: key !== null };
-  };
+  const stored = readStored();
+  const { engine, speech } = stored;
+  const visible = (role: ApiRole) => ({ ...stored.apis[role], hasKey: keyFor(stored, role) !== null });
   return { engine, speech, apis: { speech: visible('speech'), summary: visible('summary') } };
 };
 
 /** One API's key in clear, for the request header and nothing else. Null when none is stored. */
 export const aiKey = (role: ApiRole): string | null => {
-  const { key } = readStored().apis[role];
+  const key = keyFor(readStored(), role);
   if (key === null) return null;
   try {
     return safeStorage.decryptString(Buffer.from(key, 'base64'));
@@ -67,22 +67,16 @@ const keyringReady = (): boolean =>
 
 /** Stores an update that `parseUpdate` already checked, and answers with what the window may now see. */
 export const saveAiSettings = (update: AiSettingsUpdate): AiSettings => {
-  const stored = readStored();
+  const encrypt = (key: string): string => {
+    if (!keyringReady()) throw new Error(t().error.noKeyring);
+    return safeStorage.encryptString(key).toString('base64');
+  };
   const apis = Object.fromEntries(
-    API_ROLES.map((role) => {
-      const { baseUrl, model, key: typed } = update.apis[role];
-      // A key goes only where it was given for: a new address drops it, or a window could redirect it elsewhere.
-      let key = baseUrl === stored.apis[role].baseUrl ? stored.apis[role].key : null;
-      if (typed === '') key = null;
-      else if (typed !== undefined) {
-        if (!keyringReady()) throw new Error(t().error.noKeyring);
-        key = safeStorage.encryptString(typed).toString('base64');
-      }
-      return [role, { baseUrl, model, key }];
-    }),
-  ) as StoredApis;
+    API_ROLES.map((role) => [role, { baseUrl: update.apis[role].baseUrl, model: update.apis[role].model }]),
+  ) as StoredApis['apis'];
+  const keys = updateKeys(readStored().keys, update.apis, encrypt);
 
-  const next: Stored = { engine: update.engine, speech: update.speech, apis };
+  const next: Stored = { engine: update.engine, speech: update.speech, apis, keys };
   fs.writeFileSync(settingsFile(), JSON.stringify(next), { mode: 0o600 });
   return aiSettings();
 };

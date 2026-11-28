@@ -21,11 +21,13 @@ in the application directory by electron-forge and are not repeated here.
   use is the user's own and nothing is conveyed by us. (The common prebuilt static builds are GPLv3 — their
   x264/x265 encoders force it — while MagScribe only decodes audio and encodes Opus. See `src/audio.ts`.)
 - **The speech model.** The Whisper weights are downloaded from the Hugging Face Hub by the user on first run
-  and are never redistributed with the application. The model is
-  [`onnx-community/whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo), an
-  ONNX conversion — the conversion repository declares no licence tag of its own — of
-  [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo), which is **MIT,
-  © OpenAI**.
+  and are never redistributed with the application. The models are
+  [`onnx-community/whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo),
+  [`onnx-community/whisper-large-v3-ONNX`](https://huggingface.co/onnx-community/whisper-large-v3-ONNX) and
+  [`onnx-community/whisper-small`](https://huggingface.co/onnx-community/whisper-small), ONNX conversions — the
+  conversion repositories declare no licence tag of their own — of OpenAI's Whisper
+  ([`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) and its siblings),
+  which is **MIT, © OpenAI**.
 - **Claude Code.** The summary and chapters are produced by the `claude` CLI that the user installed and
   authenticated themselves. MagScribe bundles, modifies and redistributes nothing of Anthropic's.
 

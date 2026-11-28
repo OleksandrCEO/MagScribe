@@ -42,6 +42,7 @@ const uk = {
     startOver: 'Почати заново',
     close: 'Закрити',
     stop: 'Зупинити',
+    cancelDownload: 'Скасувати завантаження',
     retry: 'Спробувати ще раз',
     dropTitle: 'Перетягни відео або аудіо',
     dropHint: 'MP4, MKV, MOV, MP3, WAV та інші',
@@ -49,7 +50,7 @@ const uk = {
     saveTrack: 'Зберегти аудіодоріжку .ogg',
     downloadModel: 'Завантажити модель',
     audioReady: 'Аудіодоріжку витягнуто. Збережи її або запусти транскрибацію.',
-    transcribedIn: (time: string, words: string): string => ` · розшифровано за ${time} · ${words}`,
+    transcribedIn: (time: string, words: string): string => ` · розпізнано за ${time} · ${words}`,
   },
 
   theme: { light: 'Світла', system: 'Як у системі', dark: 'Темна' },
@@ -80,15 +81,14 @@ const uk = {
     summary: 'Готую конспект',
     chapters: 'Готую таймкоди',
     downloading: 'Завантаження моделі',
-    preparing: 'Готую модель до роботи — перший запуск триває кілька хвилин',
   },
 
   status: {
     awake: 'Машина не засне до завершення',
     done: 'Готово',
     modelReady: 'Модель готова',
-    api: 'Розшифровка через API',
-    preparing: 'Готую модель',
+    api: 'Розпізнавання через API',
+    preparing: 'Підготовка моделі',
     downloading: 'Завантажую модель',
     modelAbsent: 'Модель не завантажена',
   },
@@ -137,7 +137,7 @@ const uk = {
     cancel: 'Хай працює',
     confirm: 'Зупинити',
     body: [
-      'Розшифроване лишиться, і прогін можна буде продовжити з місця зупинки.',
+      'Розпізнане лишиться, і прогін можна буде продовжити з місця зупинки.',
       'Але субтитри *.srt* для цього файлу вже не вийдуть: таймкоди складаються в одне ціле лише наприкінці ' +
         'повного прогону.',
     ],
@@ -149,7 +149,7 @@ const uk = {
     confirm: 'Закрити',
     body: [
       'Робота ще триває.',
-      'Якщо закрити зараз, усе розшифроване *зникне без сліду* — на відміну від зупинки, тут нічого не ' +
+      'Якщо закрити зараз, усе розпізнане *зникне без сліду* — на відміну від зупинки, тут нічого не ' +
         'лишається на екрані.',
     ],
   },
@@ -168,7 +168,7 @@ const uk = {
     cancel: 'Не зараз',
     confirm: (size: string): string => `Завантажити ${size}`,
     body: (name: string, gpu: boolean): string[] => [
-      'Для розшифровки потрібна модель. Вона завантажується один раз із huggingface.co і лишається в кеші ' +
+      'Для розпізнавання потрібна модель. Вона завантажується один раз із huggingface.co і лишається в кеші ' +
         'застосунку — змінити чи видалити її можна в налаштуваннях.',
       gpu
         ? `Рекомендована *${name}*: тут є відеокарта, яка її потягне.`
@@ -180,10 +180,23 @@ const uk = {
   /** The models themselves: what each is for, and what the row says about it. */
   model: {
     small: 'швидша, помітно гірша — особливо українською',
-    turbo: 'найточніша; без відеокарти повільна',
+    turbo: 'точна; без відеокарти повільна',
+    large: 'найточніша, повільніша за turbo',
     recommended: 'рекомендована',
     downloaded: 'завантажена',
-    stale: 'залишки на диску',
+    downloading: 'завантажується',
+    stale: 'завантажена частково',
+  },
+
+  // «Скинути» under the transcription API: the address and the model go back to Deepgram's.
+  speechReset: {
+    title: 'Повернути Deepgram?',
+    cancel: 'Лишити як є',
+    confirm: 'Повернути',
+    body: (url: string, model: string): string[] => [
+      `Адреса й модель розпізнавання стануть \`${url}\` і \`${model}\`.`,
+      'Ключ від теперішньої адреси нікуди не дінеться: він повернеться, якщо цю адресу ввести знову.',
+    ],
   },
 
   ffmpegDialog: {
@@ -194,7 +207,7 @@ const uk = {
     forTrack: 'Щоб зберегти аудіодоріжку окремим файлом, потрібен ffmpeg.',
     body: (reason: string): string[] => [
       `${reason} Утиліта *ffmpeg* у системі не знайшлася.`,
-      'Коротке відео чи аудіо MagScribe розшифрує й без неї — прочитає сам, декодером браузера. Але довгі ' +
+      'Коротке відео чи аудіо MagScribe розпізнає й без неї — прочитає сам, декодером браузера. Але довгі ' +
         'файли, контейнери AVI та WMV і збереження аудіодоріжки без ffmpeg не вийдуть.',
       'У Linux вона майже завжди є в пакетах дистрибутива (`ffmpeg`); для Windows і macOS збірки лежать на ' +
         'сайті проєкту.',
@@ -203,31 +216,28 @@ const uk = {
 
   settings: {
     language: 'Мова інтерфейсу',
-    model: 'Модель розпізнавання',
     deleteModel: 'Видалити',
+    downloadModel: 'Завантажити',
     promptsHint:
       'Інструкції, які отримує модель. Можна замінити на власні, або підкоригувати за бажанням. Порожнє поле ' +
       'підставить промпт за замовчуванням.',
     reset: 'Скинути',
-    speechEngine: 'Розшифровка',
-    speechEngines: { whisper: 'Модель розпізнавання', api: 'API' },
+    speechEngine: 'Модель розпізнавання',
+    speechEngines: { whisper: 'Локально', api: 'API' },
     aiEngine: 'Конспект і таймкоди',
-    engines: { claude: 'claude', codex: 'codex', api: 'API', off: 'Вимкнено' },
-    custom: 'Локально',
-    speechHint:
-      'Deepgram — або «Локально»: будь-який OpenAI-сумісний `/audio/transcriptions` з таймкодами (`verbose_json`, як '
-      + 'у `whisper-1`). Адреса — до `/v1` включно.',
-    summaryHint: 'Будь-який OpenAI-сумісний `/chat/completions`. Модель — зі списку або будь-яка інша вручну.',
+    engines: { claude: 'Claude', codex: 'Codex', off: 'Вимкнено' },
+    engineGroups: { cli: 'Програма на компʼютері', api: 'API' },
+    custom: 'Свій сервер',
+    speechHint: 'Deepgram або будь-який OpenAI-сумісний `/audio/transcriptions` з таймкодами.',
+    summaryHint: 'Будь-який OpenAI-сумісний `/chat/completions`.',
     // How the model suggestions are labelled; see providers.ts.
     tier: { cheap: 'дешевша', light: 'легша', smart: 'розумніша' },
     baseUrl: 'Адреса',
-    speechModel: 'Модель розшифровки',
+    speechModel: 'Модель розпізнавання',
     apiModel: 'Модель конспекту',
     apiKey: 'Ключ',
-    keySaved: 'збережено; новий замінить його',
-    keyNone: 'не потрібен для власного сервера',
+    keyNone: 'обовʼязковий для зовнішніх сервісів',
     forgetKey: 'Забути ключ',
-    save: 'Зберегти',
     check: 'Перевірити',
     checking: 'Перевіряю…',
     checkOk: 'відповідає',
@@ -239,8 +249,8 @@ const uk = {
   about: (version: string, model: string, engine: string | null): string[] => [
     `*MagScribe ${version}* — транскрибація відео й аудіо: текст, субтитри .srt і таймкоди розділів.`,
     `Модель розпізнавання: ${model}${engine ? ` *(${engine})*` : ''}.`,
-    'Моделі — *openai/whisper* (MIT) у ONNX-конверсії onnx-community: large-v3-turbo для відеокарти і small ' +
-      'для процесора; звук читає системний `ffmpeg`. Умови сторонніх компонентів — у файлі ' +
+    'Моделі — *openai/whisper* (MIT) у ONNX-конверсії onnx-community: small, large-v3-turbo і large-v3; ' +
+      'звук читає системний `ffmpeg`. Умови сторонніх компонентів — у файлі ' +
       '*THIRD-PARTY-LICENSES.md* поруч із застосунком. Сам MagScribe — під MIT.',
   ],
 
@@ -252,8 +262,8 @@ const uk = {
     ffmpegBusy: 'Конвертація вже триває',
     noAudioTrack: 'У файлі немає звукової доріжки',
     tooLongForMemory: (need: string, free: string) =>
-      `Запис задовгий для вільної памʼяті: розшифровка потребує ~${need} ГБ, а вільно ~${free} ГБ. `
-      + 'Розріжте файл на частини й розшифруйте кожну окремо — або звільніть памʼять і спробуйте ще раз.',
+      `Запис задовгий для вільної памʼяті: розпізнавання потребує ~${need} ГБ, а вільно ~${free} ГБ. `
+      + 'Розріжте файл на частини й розпізнайте кожну окремо — або звільніть памʼять і спробуйте ще раз.',
     cliMissing: {
       claude: 'Команду claude не знайдено. Встанови Claude Code CLI і перевір, що вона є у PATH.',
       codex: 'Команду codex не знайдено. Встанови Codex CLI і перевір, що вона є у PATH.',
@@ -290,13 +300,13 @@ const uk = {
   cli: {
     notAFile: (file: string): string => `Не файл: ${file}`,
     busy: 'MagScribe уже запущений. Закрий його вікно й повтори команду.',
-    guiBlocked: 'MagScribe зараз розшифровує файл із командного рядка. Відкрий вікно, коли він закінчить.',
+    guiBlocked: 'MagScribe зараз розпізнає файл із командного рядка. Відкрий вікно, коли він закінчить.',
     noModel: (name: string): string =>
       `Модель ${name} ще не завантажена. Відкрий MagScribe і завантаж її у вікні — командний рядок `
       + 'сам нічого не качає.',
     engine: (adapter: string): string => `Рушій: ${adapter}`,
     reading: (percent: number): string => `Читаю звук: ${percent}%`,
-    transcribing: (percent: number): string => `Розшифровую: ${percent}%`,
+    transcribing: (percent: number): string => `Розпізнаю: ${percent}%`,
     merging: 'Зшиваю фрагменти…',
   },
 
@@ -321,6 +331,7 @@ const en: typeof uk = {
     startOver: 'Start over',
     close: 'Close',
     stop: 'Stop',
+    cancelDownload: 'Cancel the download',
     retry: 'Try again',
     dropTitle: 'Drop a video or an audio file',
     dropHint: 'MP4, MKV, MOV, MP3, WAV and others',
@@ -358,7 +369,6 @@ const en: typeof uk = {
     summary: 'Writing the summary',
     chapters: 'Writing the chapters',
     downloading: 'Downloading the model',
-    preparing: 'Getting the model ready — the first run takes a few minutes',
   },
 
   status: {
@@ -366,7 +376,7 @@ const en: typeof uk = {
     done: 'Done',
     modelReady: 'The model is ready',
     api: 'Transcription over the API',
-    preparing: 'Getting the model ready',
+    preparing: 'Preparing the model',
     downloading: 'Downloading the model',
     modelAbsent: 'The model is not downloaded',
   },
@@ -453,10 +463,22 @@ const en: typeof uk = {
 
   model: {
     small: 'faster, noticeably worse — especially in Ukrainian',
-    turbo: 'most accurate; slow without a graphics card',
+    turbo: 'accurate; slow without a graphics card',
+    large: 'most accurate, slower than turbo',
     recommended: 'recommended',
     downloaded: 'downloaded',
-    stale: 'leftovers on disk',
+    downloading: 'downloading',
+    stale: 'partly downloaded',
+  },
+
+  speechReset: {
+    title: 'Back to Deepgram?',
+    cancel: 'Keep it',
+    confirm: 'Go back',
+    body: (url: string, model: string): string[] => [
+      `The transcription address and model become \`${url}\` and \`${model}\`.`,
+      'The key for the current address stays: it comes back if that address is typed in again.',
+    ],
   },
 
   ffmpegDialog: {
@@ -476,30 +498,27 @@ const en: typeof uk = {
 
   settings: {
     language: 'Interface language',
-    model: 'Speech model',
     deleteModel: 'Delete',
+    downloadModel: 'Download',
     promptsHint:
       'The instructions the model gets. Replace them with your own, or tweak them as you like. An empty field ' +
       'falls back to the built-in prompt.',
     reset: 'Reset',
-    speechEngine: 'Transcription',
-    speechEngines: { whisper: 'Speech model', api: 'API' },
+    speechEngine: 'Speech model',
+    speechEngines: { whisper: 'Local', api: 'API' },
     aiEngine: 'Summary and chapters',
-    engines: { claude: 'claude', codex: 'codex', api: 'API', off: 'Off' },
-    custom: 'Local',
-    speechHint:
-      'Deepgram — or “Local”: any OpenAI-compatible `/audio/transcriptions` with timestamps (`verbose_json`, like '
-      + '`whisper-1`). The address goes up to `/v1`.',
-    summaryHint: 'Any OpenAI-compatible `/chat/completions`. A model from the list, or any other typed by hand.',
+    engines: { claude: 'Claude', codex: 'Codex', off: 'Off' },
+    engineGroups: { cli: 'A program on this computer', api: 'API' },
+    custom: 'Your own server',
+    speechHint: 'Deepgram or any OpenAI-compatible `/audio/transcriptions` with timestamps.',
+    summaryHint: 'Any OpenAI-compatible `/chat/completions`.',
     tier: { cheap: 'cheaper', light: 'lighter', smart: 'smarter' },
     baseUrl: 'Address',
     speechModel: 'Transcription model',
     apiModel: 'Summary model',
     apiKey: 'Key',
-    keySaved: 'saved; a new one replaces it',
-    keyNone: 'not needed for your own server',
+    keyNone: 'required for hosted services',
     forgetKey: 'Forget the key',
-    save: 'Save',
     check: 'Check',
     checking: 'Checking…',
     checkOk: 'answers',
@@ -509,8 +528,8 @@ const en: typeof uk = {
   about: (version: string, model: string, engine: string | null): string[] => [
     `*MagScribe ${version}* — transcription of video and audio: text, .srt subtitles and chapter timecodes.`,
     `Speech model: ${model}${engine ? ` *(${engine})*` : ''}.`,
-    'The models are *openai/whisper* (MIT) in the ONNX conversion by onnx-community: large-v3-turbo for the ' +
-      'graphics card and small for the processor; the sound is read by the system `ffmpeg`. The terms of the ' +
+    'The models are *openai/whisper* (MIT) in the ONNX conversion by onnx-community: small, large-v3-turbo and ' +
+      'large-v3; the sound is read by the system `ffmpeg`. The terms of the ' +
       'third-party components are in *THIRD-PARTY-LICENSES.md* next to the app. MagScribe itself is under MIT.',
   ],
 

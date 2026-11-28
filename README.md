@@ -43,19 +43,20 @@
 
 ## Моделі
 
-Їх дві, і при першому запуску застосунок питає, яку завантажити — мовчки не качає нічого:
+Їх три, і при першому запуску застосунок питає, яку завантажити — мовчки не качає нічого:
 
 | Модель | Для чого | Розмір |
 |---|---|---|
-| [`onnx-community/whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) | **рекомендована** — найточніша; без відеокарти повільна | ≈ 724 МБ (1,5 ГБ на карті з `shader-f16`) |
+| [`onnx-community/whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) | **рекомендована** — точна; без відеокарти повільна | ≈ 724 МБ (1,5 ГБ на карті з `shader-f16`) |
+| [`onnx-community/whisper-large-v3-ONNX`](https://huggingface.co/onnx-community/whisper-large-v3-ONNX) | найточніша, повільніша за turbo | ≈ 1,1 ГБ (1,9 ГБ на карті з `shader-f16`) |
 | [`onnx-community/whisper-small`](https://huggingface.co/onnx-community/whisper-small) | швидша, якщо точність не критична або машина не тягне велику | ≈ 237 МБ на процесорі, 286 МБ на карті (391 МБ з `shader-f16`) |
 
-Обидві — ONNX-конверсії MIT-ліцензованого [`openai/whisper`](https://huggingface.co/openai/whisper-large-v3-turbo).
+Усі три — ONNX-конверсії MIT-ліцензованого [`openai/whisper`](https://huggingface.co/openai/whisper-large-v3-turbo).
 За замовчуванням пропонується turbo — і на відеокарті, і на процесорі: на українській мові small плутає
 терміни так, що текст уже не відредагуєш, не переслухавши запис. Поміняти модель або видалити завантажену
 можна в налаштуваннях; після вибору ваги беруться з кешу.
 
-Розмір залежить від машини, бо квантизація різна: turbo всюди йде в q4, small на процесорі — у int8 (менший
+Розмір залежить від машини, бо квантизація різна: turbo і large-v3 всюди йдуть у q4, small на процесорі — у int8 (менший
 файл і помітно кращий результат, ніж 4 біти), а на відеокарті — у q4, бо для int8 у WebGPU-бекенді немає ядер
 і прогін сповзає на CPU.
 
