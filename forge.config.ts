@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ForgeConfig } from '@electron-forge/shared-types';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
+import { MakerMSIX } from '@electron-forge/maker-msix';
 import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerRpm } from '@electron-forge/maker-rpm';
@@ -48,6 +49,21 @@ const config: ForgeConfig = {
   },
   makers: [
     new MakerSquirrel({ setupIcon: './assets/icon.ico' }),
+    // The Microsoft Store package, built on Windows next to Squirrel. Unsigned: the Store signs it on submission.
+    // It is not a release installer, so no squirrel.ts runs and there is no `magscribe` command in it.
+    // ponytail: the package identity is Forge's default (name and author) until the Store reserves the name;
+    // then packageIdentity and publisher (CN=…) come from Partner Center → Product identity.
+    new MakerMSIX({
+      sign: false,
+      packageAssets: './assets/msix',
+      manifestVariables: {
+        appDisplayName: 'MagScribe',
+        packageDisplayName: 'MagScribe',
+        publisherDisplayName: 'Oleksandr Moiseiuk',
+        packageMinOSVersion: '10.0.19041.0',
+        packageMaxOSVersionTested: '10.0.26100.0',
+      },
+    }),
     new MakerZIP({}, ['darwin']),
     new MakerRpm({ options: { icon: './assets/icon.png' } }),
     new MakerDeb({ options: { icon: './assets/icon.png' } }),

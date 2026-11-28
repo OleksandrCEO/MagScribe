@@ -1,6 +1,7 @@
 # Installable builds, each OS on its own runner: Squirrel wants Windows and the .app wants a Mac. Nothing is
 # signed yet. Four installers, the names saying the OS: magscribe-<version>-{windows-x64-setup.exe,macos-arm64.zip,
-# linux-x64.deb,linux-x64.rpm}.
+# linux-x64.deb,linux-x64.rpm}. Windows also makes magscribe-<version>-windows-x64.msix for the Microsoft Store: an
+# artifact of the run (store-msix) and never a file of the release — unsigned, it installs nowhere but the Store.
 #
 # - a published release: built from its tag, the files land in the release itself;
 # - started by hand with a tag: the same for that existing release (`gh workflow run build.yml -f tag=v0.9.4`);
@@ -52,7 +53,11 @@ jobs:
           v=$(node -p "require('./package.json').version")
           mkdir dist
           case "$RUNNER_OS" in
-            Windows) cp out/make/squirrel.windows/x64/*Setup.exe "dist/magscribe-$v-windows-x64-setup.exe" ;;
+            Windows)
+              cp out/make/squirrel.windows/x64/*Setup.exe "dist/magscribe-$v-windows-x64-setup.exe"
+              mkdir store
+              cp out/make/msix/x64/*.msix "store/magscribe-$v-windows-x64.msix"
+              ;;
             macOS) cp out/make/zip/darwin/arm64/*.zip "dist/magscribe-$v-macos-arm64.zip" ;;
             Linux)
               cp out/make/deb/x64/*.deb "dist/magscribe-$v-linux-x64.deb"
@@ -64,6 +69,12 @@ jobs:
         with:
           name: magscribe-${{ runner.os }}
           path: dist/*
+          if-no-files-found: error
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-msix # not magscribe-*: the release job below takes those
+          path: store/*
           if-no-files-found: error
 
   release:

@@ -53,7 +53,7 @@ Desktop app: converts video/audio files and transcribes them. The transcription 
 - `npm run lint` — eslint 10, flat config in `eslint.config.mjs` (import rules from `eslint-plugin-import-x`) (run after every code change)
 - `npm test` — `node --test` over the pure functions; it runs `.ts` through node's own type stripping, which is why the test files import their modules with the extension (`./subtitles.ts`), and so do the modules they reach (`allowImportingTsExtensions` in `tsconfig.json`)
 - `npx shadcn@latest add <component>` — add a shadcn component
-- `magick -background none assets/icon.svg -depth 8 assets/icon.png && magick -background none assets/icon.svg -define icon:auto-resize=256,128,64,48,32,16 assets/icon.ico && mkdir -p /tmp/agent/icns && for s in 16 32 128 256 512 1024; do magick -background none -density 600 assets/icon.svg -resize ${s}x${s} -depth 8 /tmp/agent/icns/icon_$s.png; done && nix shell nixpkgs#libicns -c png2icns assets/icon.icns /tmp/agent/icns/icon_{16,32,128,256,512,1024}.png` — regenerate the icons after editing `assets/icon.svg` (the master; never hand-edit the raster)
+- `magick -background none assets/icon.svg -depth 8 assets/icon.png && magick -background none assets/icon.svg -define icon:auto-resize=256,128,64,48,32,16 assets/icon.ico && mkdir -p /tmp/agent/icns && for s in 16 32 128 256 512 1024; do magick -background none -density 600 assets/icon.svg -resize ${s}x${s} -depth 8 /tmp/agent/icns/icon_$s.png; done && nix shell nixpkgs#libicns -c png2icns assets/icon.icns /tmp/agent/icns/icon_{16,32,128,256,512,1024}.png && for p in Square44x44Logo:44 Square150x150Logo:150 icon:50; do magick -background none -density 600 assets/icon.svg -resize ${p##*:}x${p##*:} -depth 8 assets/msix/${p%%:*}.png; done` — regenerate the icons after editing `assets/icon.svg` (the master; never hand-edit the raster)
 - `npm start` — dev run (Vite + Electron window); the developer runs this, ask before launching it yourself
 - Windows and macOS: `npm run make` on that OS, or the manual **Build** workflow (`gh workflow run build.yml`), which makes all three OS on GitHub's runners and keeps them as artifacts of the run; for a release it attaches them to it (see Release). Unsigned for now.
 - `npm run package && nix-build nix/magscribe.nix -o /tmp/magscribe-result` — build the installable app, then `nix profile add /tmp/magscribe-result` puts MagScribe in the application menu (`install` is a deprecated alias and warns). A later build is a store path of its own, so replace it with `nix profile remove magscribe` first. See `nix/magscribe.nix`
@@ -65,6 +65,10 @@ Desktop app: converts video/audio files and transcribes them. The transcription 
 number of them, these are the ones — never just Windows and macOS. NixOS gets no installer of its own: a local
 build comes straight from the repository (`npm run package && nix-build nix/magscribe.nix`), and the flake wraps
 the release's `.deb` (step 3 below).
+
+**Microsoft Store**: Build's Windows runner also makes an unsigned `.msix` (MakerMSIX in `forge.config.ts`, the
+tiles in `assets/msix`), kept as the run's `store-msix` artifact and never attached to a release — the Store signs
+it, and it is uploaded in Partner Center. Its identity is a placeholder until the Store reserves the name.
 
 Every release carries exactly **four installers**, all made by the Build workflow and named
 `magscribe-<version>-<os>-<arch>.<ext>`: `windows-x64-setup.exe`, `macos-arm64.zip`, `linux-x64.deb`, `linux-x64.rpm`.
