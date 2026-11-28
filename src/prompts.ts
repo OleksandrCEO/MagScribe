@@ -2,14 +2,16 @@
  * The instructions the summary engine gets. They live apart from `summary.ts` because the settings window
  * shows them for editing, and the renderer cannot import a module that pulls in node:child_process.
  *
- * They are written in English on purpose: the interface may be translated one day, and the answer must follow the
- * recording, not the instruction. Hence the rule about the source language in the summary and the chapters — keep
- * it in any edit.
+ * They are written in English on purpose: the interface speaks more than one language, and the answer must follow
+ * the recording, not the instruction. Hence the rule about the source language in the summary and the chapters —
+ * keep it in any edit.
  */
 
-export type AiTask = 'summary' | 'chapters' | 'translate';
+/** The three things the model does for us; `ai:run` takes nothing else. */
+export const AI_TASKS = ['summary', 'chapters', 'translate'] as const;
+export type AiTask = (typeof AI_TASKS)[number];
 
-export const SUMMARY_PROMPT = [
+const SUMMARY_PROMPT = [
   'Below is a transcript of a video or an audio recording.',
   'Summarise it in the language the transcript itself is written in — never in the language of these instructions.',
   '',
@@ -24,7 +26,7 @@ export const SUMMARY_PROMPT = [
 ].join('\n');
 
 // The transcript arrives as `[timecode] sentence` lines, one per subtitle.
-export const CHAPTERS_PROMPT = [
+const CHAPTERS_PROMPT = [
   'Below is a transcript of a video where every line starts with a timecode.',
   'Turn it into a list of chapters: one line each, formatted "00:00 - Title".',
   'Write the titles in the language the transcript itself is written in — never in the language of these',
@@ -44,7 +46,7 @@ export const CHAPTERS_PROMPT = [
 
 // The subtitles arrive as `N. text` lines under a first line that names the language; the window puts the
 // timings back by number, so the numbering is the one thing the answer must not change.
-export const TRANSLATE_PROMPT = [
+const TRANSLATE_PROMPT = [
   'Below are the numbered lines of a video\'s subtitles. The first line names the language to translate them into.',
   'Translate every line into that language.',
   '',
@@ -59,6 +61,7 @@ export const TRANSLATE_PROMPT = [
 
 export type Prompts = Record<AiTask, string>;
 
+/** The built-in instructions: what the settings window starts from and what main falls back to. */
 export const DEFAULT_PROMPTS: Prompts = {
   summary: SUMMARY_PROMPT,
   chapters: CHAPTERS_PROMPT,

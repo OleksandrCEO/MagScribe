@@ -1,7 +1,7 @@
 /**
  * The local transcription engine, in main: transcribe.cpp (ggml — Vulkan, Metal, or the processor) through its
  * Node binding, and the model files it runs, one GGUF each in `userData/models`. The window cuts the recording
- * into pieces and sends them here one at a time, the way it does for an API (see useTranscribe.ts).
+ * into pieces and sends them here one at a time, the way it does for an API (see transcribe.ts).
  *
  * The binding is ESM-only and finds its native library next to itself, so it is not bundled: it is imported at
  * runtime and shipped in the package's node_modules, its native files unpacked from the asar (forge.config.ts).
@@ -13,10 +13,11 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import type { BackendInfo, Session, TranscribeModel } from 'transcribe-cpp';
+import type { Session, TranscribeModel } from 'transcribe-cpp';
 import { t } from './i18n';
-import { MODEL_IDS, MODELS, modelUrl, type ModelId, type ModelState } from './models';
-import { wordsToLines, type Segment } from './subtitles';
+import type { Transcription } from './ipc';
+import { deviceLabel, MODEL_IDS, MODELS, modelUrl, type ModelId, type ModelState } from './models';
+import { wordsToLines } from './subtitles';
 
 type Binding = typeof import('transcribe-cpp');
 
@@ -125,24 +126,6 @@ let loaded: Loaded | null = null;
 let preparing: AbortController | null = null; // the download or load in flight
 let running: AbortController | null = null; // the piece in flight
 
-const BACKENDS: Record<string, string> = { vulkan: 'Vulkan', metal: 'Metal', cuda: 'CUDA', rocm: 'ROCm' };
-const VENDORS: [RegExp, string][] = [
-  [/nvidia/i, 'NVIDIA'],
-  [/amd|radeon/i, 'AMD'],
-  [/intel/i, 'Intel'],
-  [/apple/i, 'Apple'],
-];
-
-/**
- * What the status line says the model runs on: `Vulkan · NVIDIA GPU`, or `CPU`. Processor or card is all it is
- * for, and the window ends up in screen recordings: the exact model of the hardware stays out of it.
- */
-const deviceLabel = ({ deviceType, kind, description }: BackendInfo): string => {
-  if (deviceType === 'cpu') return 'CPU';
-  const vendor = VENDORS.find(([pattern]) => pattern.test(description))?.[1];
-  return `${BACKENDS[kind] ?? kind} · ${vendor ? `${vendor} ` : ''}GPU`;
-};
-
 /** Drops the loaded model. Only between runs: the window does not swap or delete a model while one goes on. */
 export const unloadLocal = (): void => {
   loaded?.session.dispose();
@@ -191,10 +174,7 @@ export const deleteLocal = async (id: ModelId): Promise<void> => {
  * run Whisper had to cut short — it started repeating itself, or ran out of room — keeps
  * what it had before that, the repeats dropped; a stopped one rejects, and the window drops it.
  */
-export const runLocal = async (
-  samples: Float32Array,
-  language: string | null,
-): Promise<{ text: string; segments: Segment[] }> => {
+export const runLocal = async (samples: Float32Array, language: string | null): Promise<Transcription> => {
   if (!loaded) throw new Error(t().error.modelNotLoaded);
   const { model, session } = loaded;
   const { OutputTruncated } = await transcribeCpp();

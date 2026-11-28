@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   AI_ENGINES,
   API_ROLES,
+  fieldsOf,
   keyFor,
   SPEECH_ENGINES,
   storedApis,
@@ -26,16 +27,17 @@ const settingsFile = (): string => path.join(app.getPath('userData'), 'engines.j
 
 /** What is on disk, shape-checked; anything odd falls back to the default engines with nothing configured. */
 const readStored = (): Stored => {
-  let saved: Record<string, unknown> = {};
+  let parsed: unknown = null;
   try {
-    saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf-8')) as Record<string, unknown>;
+    parsed = JSON.parse(fs.readFileSync(settingsFile(), 'utf-8'));
   } catch {
     // no file yet, or not JSON: the defaults below
   }
+  const saved = fieldsOf(parsed);
   return {
-    engine: AI_ENGINES.find((value) => value === saved?.engine) ?? 'claude',
-    speech: SPEECH_ENGINES.find((value) => value === saved?.speech) ?? 'whisper',
-    ...storedApis(typeof saved === 'object' && saved !== null ? saved : {}),
+    engine: AI_ENGINES.find((value) => value === saved.engine) ?? 'claude',
+    speech: SPEECH_ENGINES.find((value) => value === saved.speech) ?? 'whisper',
+    ...storedApis(saved),
   };
 };
 

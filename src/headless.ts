@@ -9,8 +9,8 @@ import { connectionLabel } from '@/api';
 import { pickUiLang, STRINGS, UI_LANGS } from '@/i18n';
 import { MODEL_IDS, MODELS, recommendedModel } from '@/models';
 import { errorText } from '@/lib/utils';
-import { LANG_KEY, MODEL_KEY, readSetting } from '@/settings';
-import { transcribeInPieces } from '@/useTranscribe';
+import { LANG_KEY, MODEL_KEY, readSetting } from '@/storage';
+import { pieceEngine, transcribeInPieces } from '@/transcribe';
 
 const lang = readSetting(LANG_KEY, UI_LANGS, pickUiLang(navigator.language));
 const s = STRINGS[lang];
@@ -43,7 +43,7 @@ const run = async (): Promise<void> => {
 
   window.api.onAudioProgress(percentLog(s.cli.reading));
   const { samples } = await window.api.extractAudio(file);
-  const result = await transcribeInPieces(local, samples, language, {
+  const result = await transcribeInPieces(pieceEngine(window.api, local), samples, language, {
     onProgress: percentLog(s.cli.transcribing),
     onPartial: () => undefined,
   });

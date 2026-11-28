@@ -2,7 +2,7 @@
  * Every line the app shows, in both languages it speaks. No framework: two objects and `en: typeof uk`, which
  * makes a forgotten key a type error instead of a Ukrainian word in an English window.
  *
- * Keep this module free of node and React imports — main, the worker and the renderer all read it.
+ * Keep this module free of node and React imports — main and the renderer both read it.
  *
  * Markup inside a line: `*emphasis*` and `` `code` ``, the two things the dialogs need. `rich()` in settings.tsx
  * renders them, so a whole sentence stays one translatable string instead of three fragments in a fixed order.
@@ -721,8 +721,8 @@ export type Strings = typeof uk;
 
 export const STRINGS: Record<UiLang, Strings> = { uk, en };
 
-// Main and the worker have no React to re-render, so they read the language off the module: main is told by the
-// window over `lang:set`, the worker gets it with its `load` message. The renderer reads STRINGS directly.
+// Main, and the modules both sides share (api.ts, pcm.ts), have no React to re-render, so they read the language off
+// the module: the window sets it here for itself and tells main over `lang:set`. Components read STRINGS directly.
 let current: UiLang = 'uk';
 
 export const setUiLang = (lang: UiLang): void => {

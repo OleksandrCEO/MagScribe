@@ -7,7 +7,7 @@ import { chatRequest, readReply } from './api';
 import { cancelApi, postApi, TIMEOUT_MS } from './apiRequest';
 import { findOnPath, invocation, stopTree } from './executables';
 import { t } from './i18n';
-import { CHAPTERS_PROMPT, SUMMARY_PROMPT, TRANSLATE_PROMPT, type AiTask } from './prompts';
+import { DEFAULT_PROMPTS, type AiTask } from './prompts';
 
 // The transcript is whatever was in the recording, so it is untrusted text that ends up inside a prompt for an
 // agent that owns tools. Two cheap fences, neither of which costs the user anything:
@@ -38,7 +38,7 @@ const CLAUDE_FENCE = [
 const children = new Set<ChildProcess>();
 
 /** Drops every run the window gave up on — a summary, a translation or an API transcription. Safe with none. */
-export const cancelAi = (): void => {
+export const cancelEngines = (): void => {
   for (const child of children) stopTree(child);
   children.clear();
   cancelApi();
@@ -128,9 +128,6 @@ const runAi = (prompt: string, input: string): Promise<string> => {
   return engine === 'api' ? runApi(prompt, input) : runCli(engine, prompt, input);
 };
 
-/** The three things the model does for us. `prompt` is the one edited in the settings window, if there is one. */
-export const AI_TASKS: Record<AiTask, (transcript: string, prompt?: string) => Promise<string>> = {
-  summary: (transcript, prompt) => runAi(prompt ?? SUMMARY_PROMPT, transcript),
-  chapters: (timedTranscript, prompt) => runAi(prompt ?? CHAPTERS_PROMPT, timedTranscript),
-  translate: (numberedLines, prompt) => runAi(prompt ?? TRANSLATE_PROMPT, numberedLines),
-};
+/** One task over its input. `prompt` is the one edited in the settings window, if there is one. */
+export const runTask = (task: AiTask, input: string, prompt?: string): Promise<string> =>
+  runAi(prompt ?? DEFAULT_PROMPTS[task], input);

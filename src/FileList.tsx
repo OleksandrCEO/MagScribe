@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { FileVideoIcon, GripVerticalIcon, XIcon } from 'lucide-react';
 import { cn } from 'cn';
 import { formatSize, type Strings } from '@/i18n';
-import type { SelectedFile } from '@/preload';
+import type { SelectedFile } from '@/ipc';
 
 type CloseProps = { label: string; className?: string; onClick: () => void };
 

@@ -8,13 +8,11 @@ import { deepgramPath, readDeepgram, readSegments } from './api';
 import { postApi } from './apiRequest';
 import { encodeOpus, ffmpegBinary } from './audio';
 import { t } from './i18n';
+import type { Transcription } from './ipc';
 import { toWav } from './pcm';
 import type { Segment } from './subtitles';
 
-export const transcribeApi = async (
-  samples: Float32Array,
-  language: string | null,
-): Promise<{ text: string; segments: Segment[] }> => {
+export const transcribeApi = async (samples: Float32Array, language: string | null): Promise<Transcription> => {
   const { speech, apis } = aiSettings();
   const { model } = apis.speech;
   if (!model) throw new Error(t().error.apiIncomplete);

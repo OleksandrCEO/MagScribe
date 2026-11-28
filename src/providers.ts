@@ -6,7 +6,7 @@
  */
 
 /** How the suggestion list labels a model: a cheaper or lighter one, or a smarter one. */
-export type Tier = 'cheap' | 'light' | 'smart';
+type Tier = 'cheap' | 'light' | 'smart';
 
 export type Provider = { name: string; baseUrl: string; models: { id: string; tier?: Tier }[] };
 

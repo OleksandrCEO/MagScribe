@@ -2,15 +2,11 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { AiSettings, AiSettingsUpdate, ApiRole } from './api';
 import type { CliJob } from './cli';
 import type { UiLang } from './i18n';
+import type { Decoded, ExportedAudio, LocalInfo, SelectedFile, SettingsAnswer, Theme, Transcription } from './ipc';
 import type { LinkId } from './links';
-import type { ModelId, ModelState } from './models';
+import type { ModelId } from './models';
+import type { AiTask } from './prompts';
 import type { Segment } from './subtitles';
-
-export type SelectedFile = { path: string; name: string; size: number };
-export type ExportedAudio = { path: string; size: number }; // an OGG/Opus file in the temp folder, see audio.ts
-// A file's sound for the engine, and how long the file itself runs, in seconds — what a merged run shifts by.
-export type Decoded = { samples: Float32Array; duration: number };
-export type Theme = 'light' | 'dark' | 'system';
 
 // Every `on*` below hands back its own remover: production mounts once, but HMR in dev would otherwise
 // stack a second listener on every reload and the window would process each message twice.
@@ -33,8 +29,9 @@ const api = {
   exportAudio: (filePath: string): Promise<ExportedAudio> => ipcRenderer.invoke('audio:export', filePath),
   // Kills the ffmpeg behind the current extract or export; safe to call when there is none.
   cancelAudio: (): void => ipcRenderer.send('audio:cancel'),
-  // Stops the run behind summarize/chapters, whichever engine it is on; safe to call when there is none.
-  cancelAi: (): void => ipcRenderer.send('ai:cancel'),
+  // Stops every run on the engines in main — a summary, a translation, a piece on the transcription API — whichever
+  // engine it is on; safe to call when there is none.
+  cancelEngines: (): void => ipcRenderer.send('engines:cancel'),
   // Asked once on startup: without a system ffmpeg neither conversion can run, and the window says so instead
   // of failing on the first click. The app ships no binary of its own — see audio.ts for why.
   hasFfmpeg: (): Promise<boolean> => ipcRenderer.invoke('ffmpeg:present'),
@@ -46,35 +43,29 @@ const api = {
   // Percentage of the extract/export ffmpeg is currently running.
   onAudioProgress: (listener: (percent: number) => void): (() => void) =>
     subscribe('audio:progress', (_event, percent: unknown) => listener(Number(percent))),
-  // Both run in main on the engine the settings chose: a summary of the plain transcript, chapters of the timed one.
-  // `prompt` is whatever the settings window holds; main falls back to the built-in instruction without one.
-  summarize: (transcript: string, prompt: string): Promise<string> =>
-    ipcRenderer.invoke('ai:run', 'summary', transcript, prompt),
-  chapters: (timedTranscript: string, prompt: string): Promise<string> =>
-    ipcRenderer.invoke('ai:run', 'chapters', timedTranscript, prompt),
-  // The subtitles as `N. text` lines under the language they go into; several run at once, cancelAi stops all.
-  translate: (numberedLines: string, prompt: string): Promise<string> =>
-    ipcRenderer.invoke('ai:run', 'translate', numberedLines, prompt),
-  // One piece of at most API_CHUNK_S seconds to the transcription API; stopped by cancelAi.
-  transcribeChunk: (samples: Float32Array, language: string | null): Promise<{ text: string; segments: Segment[] }> =>
+  // One task in main on the engine the settings chose: a summary of the plain transcript, chapters of the timed one,
+  // or a translation of `N. text` lines (several at once, cancelEngines stops all). `prompt` is whatever the
+  // settings window holds; main falls back to the built-in instruction without one.
+  runAi: (task: AiTask, input: string, prompt: string): Promise<string> =>
+    ipcRenderer.invoke('ai:run', task, input, prompt),
+  // One piece of at most API_CHUNK_S seconds to the transcription API; stopped by cancelEngines.
+  transcribeChunk: (samples: Float32Array, language: string | null): Promise<Transcription> =>
     ipcRenderer.invoke('speech:run', samples, language),
   // The local engine (local.ts): what is on disk and the graphics card, if any; the model downloaded when it is
   // not on disk and loaded, resolving with what it runs on; a stop for that, an unload, a delete; its download
   // percentage; one piece through it, and a stop for that piece.
-  localInfo: (): Promise<{ states: Record<ModelId, ModelState>; gpu: boolean }> =>
-    ipcRenderer.invoke('local:info'),
+  localInfo: (): Promise<LocalInfo> => ipcRenderer.invoke('local:info'),
   prepareLocal: (id: ModelId): Promise<string> => ipcRenderer.invoke('local:prepare', id),
   unloadLocal: (): void => ipcRenderer.send('local:unload'),
   deleteLocal: (id: ModelId): Promise<void> => ipcRenderer.invoke('local:delete', id),
   onLocalProgress: (listener: (percent: number) => void): (() => void) =>
     subscribe('local:progress', (_event, percent: unknown) => listener(Number(percent))),
-  transcribeLocal: (samples: Float32Array, language: string | null): Promise<{ text: string; segments: Segment[] }> =>
+  transcribeLocal: (samples: Float32Array, language: string | null): Promise<Transcription> =>
     ipcRenderer.invoke('local:run', samples, language),
   stopLocal: (): void => ipcRenderer.send('local:stop'),
   // The engine settings without the key; the key goes one way only, inside an update.
   getAiSettings: (): Promise<AiSettings> => ipcRenderer.invoke('ai:settings'),
-  setAiSettings: (update: AiSettingsUpdate): Promise<{ settings: AiSettings } | { error: string }> =>
-    ipcRenderer.invoke('ai:settings:set', update),
+  setAiSettings: (update: AiSettingsUpdate): Promise<SettingsAnswer> => ipcRenderer.invoke('ai:settings:set', update),
   // One short request to that API as saved: the failure in words, or null when it answered.
   checkApi: (role: ApiRole): Promise<string | null> => ipcRenderer.invoke('ai:check', role),
   // Both return false when the user cancels the save dialog.

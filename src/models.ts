@@ -14,6 +14,7 @@
  * Every file is pinned to a commit of its repository and checked against its sha256 after the download, so what
  * runs is exactly what was measured. No node, React or electron imports: main and the window both read this.
  */
+import type { BackendInfo } from 'transcribe-cpp';
 
 export type ModelId = 'parakeet' | 'turbo' | 'large';
 
@@ -65,3 +66,23 @@ export const recommendedModel = (gpu: boolean): ModelId => (gpu ? 'turbo' : 'par
  * `none` — nothing at all.
  */
 export type ModelState = 'none' | 'stale' | 'ready';
+
+type Device = Pick<BackendInfo, 'deviceType' | 'kind' | 'description'>;
+
+const BACKENDS: Record<string, string> = { vulkan: 'Vulkan', metal: 'Metal', cuda: 'CUDA', rocm: 'ROCm' };
+const VENDORS: [RegExp, string][] = [
+  [/nvidia/i, 'NVIDIA'],
+  [/amd|radeon/i, 'AMD'],
+  [/intel/i, 'Intel'],
+  [/apple/i, 'Apple'],
+];
+
+/**
+ * What the status line says the model runs on: `Vulkan · NVIDIA GPU`, or `CPU`. Processor or card is all it is
+ * for, and the window ends up in screen recordings: the exact model of the hardware stays out of it.
+ */
+export const deviceLabel = ({ deviceType, kind, description }: Device): string => {
+  if (deviceType === 'cpu') return 'CPU';
+  const vendor = VENDORS.find(([pattern]) => pattern.test(description))?.[1];
+  return `${BACKENDS[kind] ?? kind} · ${vendor ? `${vendor} ` : ''}GPU`;
+};

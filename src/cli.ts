@@ -6,9 +6,9 @@
  */
 import { parseArgs } from 'node:util';
 import { toSrt, toTimedText, type Segment } from './subtitles.ts';
-import type { Language } from './useTranscribe';
+import type { Language } from './transcribe';
 
-export const CLI_FORMATS = ['txt', 'srt', 'timed'] as const;
+const CLI_FORMATS = ['txt', 'srt', 'timed'] as const;
 export type CliFormat = (typeof CLI_FORMATS)[number];
 
 const LANGS: Record<string, Language> = { uk: 'uk', en: 'en', auto: null };

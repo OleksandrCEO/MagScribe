@@ -1,0 +1,95 @@
+import { UploadIcon } from 'lucide-react';
+import { cn } from 'cn';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { FileList, HoverClose } from '@/FileList';
+import type { Strings } from '@/i18n';
+import type { SelectedFile } from '@/ipc';
+import { entryKey, type HistoryEntry } from '@/storage';
+
+type ZoneProps = {
+  s: Strings;
+  dragging: boolean; // a file is over the window: the zone lights up
+  onChoose: () => void;
+  // The files picked and not run yet, in the order a run takes them; null while the list steps aside.
+  list: { files: SelectedFile[]; onChange: (files: SelectedFile[]) => void } | null;
+  // Several files as one recording, offered only for several.
+  merge: { on: boolean; onChange: (on: boolean) => void } | null;
+};
+
+/** Where files come in: the drop zone with its button, and under it the files picked so far. */
+export function DropZone({ s, dragging, onChoose, list, merge }: ZoneProps) {
+  // The list scrolls once it runs out of window; the zone above it keeps its size.
+  return (
+    <div className="flex min-h-0 w-120 max-w-full flex-col gap-3.5">
+      <div
+        className={cn(
+          'flex shrink-0 flex-col items-center gap-4 rounded-2xl border border-dashed bg-background px-6 pt-10 pb-9',
+          'text-center',
+          'transition-colors',
+          dragging && 'border-primary bg-primary/5',
+        )}
+      >
+        <div className="flex size-10 items-center justify-center rounded-[10px] bg-muted text-muted-foreground">
+          <UploadIcon className="size-5" strokeWidth={1.75} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="font-medium">{s.ui.dropTitle}</span>
+          <span className="text-[13px] text-muted-foreground">{s.ui.dropHint}</span>
+        </div>
+        <Button variant="outline" onClick={onChoose}>
+          {s.ui.dropPick}
+        </Button>
+      </div>
+
+      {list && <FileList s={s} files={list.files} onChange={list.onChange} />}
+      {/* Its own section under the list: a gap about as tall as itself, the switch level with the first line. */}
+      {merge && (
+        <label className="mt-6 flex shrink-0 cursor-pointer items-start justify-between gap-4 px-3 text-[13px]">
+          <span className="flex flex-col gap-0.5">
+            <span>{s.ui.merge}</span>
+            <span className="text-xs text-muted-foreground">{s.ui.mergeHint}</span>
+          </span>
+          <Switch checked={merge.on} onCheckedChange={merge.onChange} />
+        </label>
+      )}
+    </div>
+  );
+}
+
+type RecentProps = {
+  s: Strings;
+  history: HistoryEntry[];
+  current: SelectedFile[]; // the files on screen, whose entry stands out
+  onPick: (entry: HistoryEntry) => void;
+  onForget: (entry: HistoryEntry) => void;
+};
+
+/**
+ * The runs asked for, in the space between the drop zone and the pill. A run of several files is one row: the first
+ * name, how many came with it, and every path in the tooltip.
+ */
+export function RecentList({ s, history, current, onPick, onForget }: RecentProps) {
+  return (
+    <div className="my-auto flex flex-col gap-1 pt-7">
+      <span className="px-3 text-[11.5px] text-muted-foreground/70">{s.ui.recent}</span>
+      {history.map((entry) => (
+        <div key={entryKey(entry)} className="group flex items-center rounded-lg transition-colors hover:bg-muted/60">
+          <button
+            type="button"
+            title={entry.map(({ path }) => path).join('\n')}
+            className={cn(
+              'min-w-0 flex-1 truncate px-3 py-1.5 text-left text-[13px] group-hover:text-foreground',
+              entryKey(entry) === entryKey(current) ? 'text-foreground' : 'text-muted-foreground',
+            )}
+            onClick={() => onPick(entry)}
+          >
+            {entry[0].name}
+            {entry.length > 1 && <span className="text-muted-foreground">{s.ui.andMore(entry.length - 1)}</span>}
+          </button>
+          <HoverClose label={s.ui.forget} className="mr-1.5" onClick={() => onForget(entry)} />
+        </div>
+      ))}
+    </div>
+  );
+}

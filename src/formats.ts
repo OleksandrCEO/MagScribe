@@ -21,3 +21,18 @@ export const kindOf = (name: string): FileKind | null => {
   if (TEXT_EXTENSIONS.includes(extension)) return 'text';
   return null;
 };
+
+/**
+ * A pick sorted the way the window takes it: media to queue for the engine, documents (subtitles, text) that open on
+ * their own, and what the app does not take at all. Each keeps the order it was picked in.
+ */
+type Sorted<T> = { media: T[]; documents: T[]; unsupported: T[] };
+
+export const sortByKind = <T extends { name: string }>(files: T[]): Sorted<T> => {
+  const kinds = files.map(({ name }) => kindOf(name));
+  return {
+    media: files.filter((_, index) => kinds[index] === 'media'),
+    documents: files.filter((_, index) => kinds[index] === 'subtitles' || kinds[index] === 'text'),
+    unsupported: files.filter((_, index) => kinds[index] === null),
+  };
+};

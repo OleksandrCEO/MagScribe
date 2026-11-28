@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  assembleRun,
+  countChapters,
+  countCues,
+  isSegment,
+  translateSrt,
   fromNumbered,
   fromSubtitles,
   hasParts,
@@ -240,4 +245,75 @@ test('a file with no speech keeps its place between the rules', () => {
   const parts = srtParts(srt);
   assert.deepEqual(parts.map((part) => part.length), [1, 0, 1]);
   assert.equal(withPartTexts(parts, ['Один', 'Три']), srt.replace('One', 'Один').replace('Three', 'Три'));
+});
+
+test('assembleRun apart: a rule between files in the text and the .srt, every file on its own timings', () => {
+  const one = { text: 'one', segments: [{ start: 1, end: 2, text: 'one' }], duration: 10 };
+  const three = { text: 'three', segments: [{ start: 0, end: 1, text: 'three' }], duration: 5 };
+  const empty = { text: '', segments: [], duration: 3 };
+  const run = assembleRun([one, empty, three], false);
+  assert.equal(run.text, 'one\n\n-----\n\n\n\n-----\n\nthree');
+  assert.deepEqual(run.segments, [...one.segments, ...three.segments]);
+  // The empty file stays a part of its own, so the translation puts both rules back.
+  assert.equal(srtParts(run.srt).length, 3);
+  assert.deepEqual(srtParts(run.srt).map((part) => part.map((cue) => cue.text)), [['one'], [], ['three']]);
+  assert.equal(countCues(run.srt), 2);
+});
+
+test('assembleRun merged: one recording, timings shifted, an empty file leaves no gap', () => {
+  const run = assembleRun(
+    [
+      { text: 'one ', segments: [{ start: 1, end: 2, text: 'one' }], duration: 10 },
+      { text: '', segments: [], duration: 3 },
+      { text: 'three', segments: [{ start: 0, end: 1, text: 'three' }], duration: 5 },
+    ],
+    true,
+  );
+  assert.equal(run.text, 'one\n\nthree');
+  assert.deepEqual(run.segments.map(({ start }) => start), [1, 13]);
+  assert.equal(run.srt, toSrt(run.segments));
+  assert.equal(hasParts(run.srt), false);
+});
+
+test('assembleRun of one file is the file itself', () => {
+  const segments = [{ start: 0, end: 1.5, text: 'hello' }];
+  const run = assembleRun([{ text: ' hello ', segments, duration: 2 }], false);
+  assert.deepEqual(run, { text: 'hello', segments, srt: toSrt(segments) });
+});
+
+test('translateSrt asks in batches of 200, each numbered from 1, and keeps the rules', async () => {
+  const cue = (index: number) => ({ head: `${index + 1}\n00:00:00,000 --> 00:00:01,000`, text: `t${index}` });
+  const parts = [Array.from({ length: 250 }, (_, i) => cue(i)), Array.from({ length: 200 }, (_, i) => cue(250 + i))];
+  const asked: string[] = [];
+  const srt = await translateSrt(parts, async (lines) => {
+    asked.push(lines);
+    return lines.toUpperCase();
+  });
+  assert.deepEqual(asked.map((lines) => lines.split('\n').length), [200, 200, 50]);
+  assert.ok(asked.every((lines) => lines.startsWith('1. ')));
+  assert.deepEqual(srtParts(srt ?? '').map((part) => part.length), [250, 200]);
+  assert.equal(srtParts(srt ?? '')[1][0].text, 'T250');
+});
+
+test('translateSrt gives up on a reply that lost a line', async () => {
+  const parts = [
+    [
+      { head: '1\n00:00:00,000 --> 00:00:01,000', text: 'a' },
+      { head: '2\n00:00:01,000 --> 00:00:02,000', text: 'b' },
+    ],
+  ];
+  assert.equal(await translateSrt(parts, async () => '1. A'), null);
+});
+
+test('isSegment takes two finite times and a text, nothing else', () => {
+  assert.equal(isSegment({ start: 0, end: 1.5, text: 'hi' }), true);
+  assert.equal(isSegment({ start: 0, end: Infinity, text: 'hi' }), false);
+  assert.equal(isSegment({ start: '0', end: 1, text: 'hi' }), false);
+  assert.equal(isSegment({ start: 0, end: 1 }), false);
+  assert.equal(isSegment(null), false);
+});
+
+test('countChapters counts the lines that start with a timecode', () => {
+  assert.equal(countChapters('Here are the chapters:\n00:00 - Intro\n 1:05:10 - End\n\n- no time'), 2);
+  assert.equal(countChapters(''), 0);
 });

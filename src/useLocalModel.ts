@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorText } from '@/lib/utils';
 import { MODEL_IDS, recommendedModel, type ModelId, type ModelState } from '@/models';
-import { MODEL_KEY, readSetting, writeSetting } from '@/settings';
+import { MODEL_KEY, readSetting, writeSetting } from '@/storage';
 
 // Downloading is only part of the wait: the file is checked against its hash and loaded onto the device after.
 // `checking` lasts a few milliseconds, until main says what is on disk and whether there is a graphics card.
-export type ModelStage = 'checking' | 'absent' | 'failed' | 'ready' | 'preparing' | 'downloading';
+type ModelStage = 'checking' | 'absent' | 'failed' | 'ready' | 'preparing' | 'downloading';
 
 /**
  * The local model as the window sees it: which one, which are on disk, the download consent, and whether it is

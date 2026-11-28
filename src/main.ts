@@ -19,13 +19,21 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Decoded, ExportedAudio, SelectedFile } from './preload';
+import {
+  THEMES,
+  type Decoded,
+  type ExportedAudio,
+  type LocalInfo,
+  type SelectedFile,
+  type SettingsAnswer,
+  type Theme,
+} from './ipc';
 import { parseCli, renderOutput, USAGE, type CliJob } from './cli';
 import { cancelFfmpeg, discardExport, discardStaleExports, exportAudio, extractAudio, ffmpegBinary, isExport } from './audio';
 import { pickUiLang, setUiLang, t, UI_LANGS, type UiLang } from './i18n';
 import { API_CHUNK_S, LOCAL_CHUNK_S, MAX_BROWSER_DECODE, SAMPLE_RATE } from './pcm';
-import { MAX_PROMPT, type AiTask } from './prompts';
-import { AI_TASKS, cancelAi, runApi } from './summary';
+import { AI_TASKS, MAX_PROMPT } from './prompts';
+import { cancelEngines, runApi, runTask } from './summary';
 import { aiSettings, saveAiSettings } from './aiSettings';
 import { API_ROLES, parseUpdate, type AiSettings, type ApiRole } from './api';
 import { transcribeApi } from './speech';
@@ -51,6 +59,8 @@ import {
   type FileKind,
 } from './formats';
 import { handleSquirrel } from './squirrel';
+import { isSegment } from './subtitles';
+import { messageOf } from './lib/utils';
 
 // The window is served on a standard, secure scheme of its own rather than file://, so it has a real origin:
 // localStorage (theme, language, model, prompts) is keyed by it, and a dev run shares it with the installed app
@@ -75,6 +85,9 @@ if (process.platform === 'darwin') process.env.PATH = loginShellPath() ?? proces
 const MIN_WIDTH = 640;
 const MIN_HEIGHT = 520;
 const DEFAULT_BOUNDS = { width: 1040, height: 680 };
+
+// The window's own background before the page paints, so a dark theme never flashes white.
+const windowBackground = (): string => (nativeTheme.shouldUseDarkColors ? '#141414' : '#ffffff');
 
 type WindowBounds = { width: number; height: number; x?: number; y?: number };
 
@@ -206,7 +219,7 @@ const createWindow = () => {
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
     show: false, // avoid the white flash: shown on ready-to-show below
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#141414' : '#ffffff',
+    backgroundColor: windowBackground(),
     // The asar holds only the bundle, so the packaged app reads the icon from resources/ (see forge.config.ts).
     icon: app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '../../assets/icon.png'),
   });
@@ -218,8 +231,8 @@ const createWindow = () => {
   };
 
   window.once('ready-to-show', show);
-  // Safety net: with GPU compositing off (see the Vulkan switches above) a hidden window never paints its
-  // first frame, so ready-to-show never fires and the app would sit there invisible.
+  // Safety net: with GPU compositing off a hidden window never paints its first frame, so ready-to-show never fires
+  // and the app would sit there invisible.
   window.webContents.once('did-finish-load', show);
   window.on('close', (event) => {
     saveBounds(window);
@@ -258,7 +271,7 @@ let cliFail: ((message: string) => void) | null = null;
  * with the reason on stderr. The window is where the settings are (localStorage) and where the piece loop runs,
  * the same one a click starts.
  */
-const runCli = (job: CliJob): void => {
+const runHeadless = (job: CliJob): void => {
   let window: BrowserWindow | null = null;
   let finished = false;
 
@@ -287,7 +300,9 @@ const runCli = (job: CliJob): void => {
   });
   ipcMain.on('cli:done', (event, text: unknown, segments: unknown) => {
     if (!ours(event)) return;
-    if (typeof text !== 'string' || !Array.isArray(segments)) return fail('cli:done: malformed result');
+    if (typeof text !== 'string' || !Array.isArray(segments) || !segments.every(isSegment)) {
+      return fail('cli:done: malformed result');
+    }
     finish(0, process.stdout, renderOutput(job.format, text, segments));
   });
 
@@ -406,14 +421,18 @@ const requireLanguage = (value: unknown, channel: string): string | null => {
   return value;
 };
 
-// One piece of the recording to the transcription API. The window cuts it; main checks the cut is one it agreed
-// to (a stop goes through ai:cancel, like a summary's).
-ipcMain.handle('speech:run', (_event, samples: unknown, language: unknown) => {
-  if (!(samples instanceof Float32Array) || samples.length === 0 || samples.length > API_CHUNK_S * SAMPLE_RATE) {
-    throw new Error('speech:run needs at most one chunk of samples');
+/** One piece as the window cut it: samples, and no longer than the piece main agreed to for that engine. */
+const requireSamples = (value: unknown, maxSeconds: number, channel: string): Float32Array => {
+  if (!(value instanceof Float32Array) || value.length === 0 || value.length > maxSeconds * SAMPLE_RATE) {
+    throw new Error(`${channel} needs at most one piece of samples`);
   }
-  return transcribeApi(samples, requireLanguage(language, 'speech:run'));
-});
+  return value;
+};
+
+// One piece of the recording to the transcription API (a stop goes through engines:cancel, like a summary's).
+ipcMain.handle('speech:run', (_event, samples: unknown, language: unknown) =>
+  transcribeApi(requireSamples(samples, API_CHUNK_S, 'speech:run'), requireLanguage(language, 'speech:run')),
+);
 
 const requireModel = (value: unknown, channel: string): ModelId => {
   if (!MODEL_IDS.includes(value as ModelId)) throw new Error(`${channel}: unknown model`);
@@ -422,7 +441,10 @@ const requireModel = (value: unknown, channel: string): ModelId => {
 
 // The local engine (local.ts). Its download reports to the window that asked for it. A binding that fails to load
 // counts as no card here: the window still learns what is on disk, and `local:prepare` reports the real error.
-ipcMain.handle('local:info', async () => ({ states: await localStates(), gpu: await localGpu().catch(() => false) }));
+ipcMain.handle('local:info', async (): Promise<LocalInfo> => ({
+  states: await localStates(),
+  gpu: await localGpu().catch(() => false),
+}));
 ipcMain.handle('local:prepare', (event, id: unknown): Promise<string> =>
   prepareLocal(requireModel(id, 'local:prepare'), reportTo(event.sender, 'local:progress')),
 );
@@ -431,13 +453,10 @@ ipcMain.on('local:unload', () => {
   unloadLocal();
 });
 ipcMain.handle('local:delete', (_event, id: unknown): Promise<void> => deleteLocal(requireModel(id, 'local:delete')));
-// One piece, as the window cut it; a stop goes through local:stop.
-ipcMain.handle('local:run', (_event, samples: unknown, language: unknown) => {
-  if (!(samples instanceof Float32Array) || samples.length === 0 || samples.length > LOCAL_CHUNK_S * SAMPLE_RATE) {
-    throw new Error('local:run needs at most one piece of samples');
-  }
-  return runLocal(samples, requireLanguage(language, 'local:run'));
-});
+// One piece through the loaded model; a stop goes through local:stop.
+ipcMain.handle('local:run', (_event, samples: unknown, language: unknown) =>
+  runLocal(requireSamples(samples, LOCAL_CHUNK_S, 'local:run'), requireLanguage(language, 'local:run')),
+);
 ipcMain.on('local:stop', stopLocal);
 
 // Subtitles and text the window opens as they are; a few MB is hours of subtitles, and a huge log would only freeze
@@ -579,12 +598,12 @@ ipcMain.handle('clipboard:write', async (_event, text: unknown): Promise<boolean
 });
 
 ipcMain.on('theme:set', (_event, theme: unknown) => {
-  if (theme !== 'light' && theme !== 'dark' && theme !== 'system') return;
-  nativeTheme.themeSource = theme;
-  mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#141414' : '#ffffff');
+  if (!THEMES.includes(theme as Theme)) return;
+  nativeTheme.themeSource = theme as Theme;
+  mainWindow?.setBackgroundColor(windowBackground());
 });
 
-// Stopping a run: the renderer kills its own worker, main kills the conversion it may be sitting in.
+// Stopping a run: the engine's piece stops on its own channel, this kills the conversion it may be sitting in.
 ipcMain.on('audio:cancel', cancelFfmpeg);
 
 // The answer to that question. Anything but a clear yes leaves the window alone.
@@ -615,40 +634,37 @@ ipcMain.on('notify', (_event, title: unknown, body: unknown) => {
   notification.show();
 });
 
-ipcMain.handle('ai:run', (_event, task: unknown, transcript: unknown, prompt: unknown): Promise<string> => {
-  // hasOwn, not a truthiness check: AI_TASKS['toString'] would otherwise hand back Object.prototype's method
-  // and the window would show its return value as a summary.
-  if (typeof task !== 'string' || !Object.hasOwn(AI_TASKS, task)) throw new Error(`ai:run: unknown task ${String(task)}`);
-  const run = AI_TASKS[task as AiTask];
+ipcMain.handle('ai:run', (_event, raw: unknown, transcript: unknown, prompt: unknown): Promise<string> => {
+  const task = AI_TASKS.find((value) => value === raw);
+  if (!task) throw new Error(`ai:run: unknown task ${String(raw)}`);
   if (typeof transcript !== 'string' || transcript.trim().length === 0) throw new Error('ai:run needs a transcript');
 
   // The prompt comes from a text box in the settings window: anything odd falls back to the built-in one.
   const edited = typeof prompt === 'string' && prompt.trim().length > 0 ? prompt.trim() : undefined;
   if (edited !== undefined && edited.length > MAX_PROMPT) throw new Error('ai:run: prompt is too long');
 
-  return run(transcript, edited);
+  return runTask(task, transcript, edited);
 });
 
-// A five-minute run the window stopped waiting for; the handler above rejects and the window drops it unread.
-ipcMain.on('ai:cancel', cancelAi);
+// A run the window stopped waiting for — on the summary engine or the transcription API; the handlers above reject
+// and the window drops that unread.
+ipcMain.on('engines:cancel', cancelEngines);
 
 // The engine behind ai:run. The window gets the settings without the key, and a failed save comes back as words
 // to show next to the form rather than as a rejection Electron would wrap in its own «Error invoking…» prefix.
 ipcMain.handle('ai:settings', (): AiSettings => aiSettings());
-type SaveAnswer = { settings: AiSettings } | { error: string };
-ipcMain.handle('ai:settings:set', async (_event, update: unknown): Promise<SaveAnswer> => {
+ipcMain.handle('ai:settings:set', async (_event, update: unknown): Promise<SettingsAnswer> => {
   try {
     return { settings: await saveAiSettings(parseUpdate(update)) };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: messageOf(error) };
   }
 });
 
-// «Перевірити»: one real request to each saved API in use, through the same code as the work
-// itself — a second of silence to the transcription (which also shows whether the model sends timestamps), a
-// one-word chat to the summary. Each failure is the same sentence the work would have shown.
-// «Перевірити» under one API: a second of silence to the transcription, a one-word chat to the summary. The error
-// in words, or null when it answered; the role comes from the window, so it is checked against the two there are.
+// «Перевірити» under one API: one real request through the same code as the work itself — a second of silence to
+// the transcription (which also shows whether the model sends timestamps), a one-word chat to the summary. The
+// error is the same sentence the work would have shown, or null when it answered; the role comes from the window,
+// so it is checked against the two there are.
 ipcMain.handle('ai:check', async (_event, raw: unknown): Promise<string | null> => {
   const role = API_ROLES.find((value) => value === raw);
   if (!role) throw new Error(`ai:check: unknown API ${String(raw)}`);
@@ -660,7 +676,7 @@ ipcMain.handle('ai:check', async (_event, raw: unknown): Promise<string | null> 
     await requests[role]();
     return null;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return messageOf(error);
   }
 });
 
@@ -742,7 +758,7 @@ app.on('ready', () => {
   }
   if (kindOf(file) !== 'media') return exitWith(2, process.stderr, `${t().cli.notMedia(file)}\n`);
   app.dock?.hide(); // a command-line run is not an app the Dock should bounce for
-  runCli({ ...cli, file });
+  runHeadless({ ...cli, file });
 });
 
 // A second launch: a window comes to the front, and a window started during a command-line run hears why it
@@ -767,7 +783,7 @@ ipcMain.on('link:open', (_event, id: unknown) => {
 
 const cleanup = (): void => {
   cancelFfmpeg(); // a conversion still running would outlive the window
-  cancelAi(); // and so would a claude run
+  cancelEngines(); // and so would a claude run or an API request
   cancelPrepare(); // and a model download
   stopLocal();
   discardExport();

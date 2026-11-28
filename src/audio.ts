@@ -3,7 +3,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { Decoded, ExportedAudio } from './preload';
+import type { Decoded, ExportedAudio } from './ipc';
 import { t } from './i18n';
 import { BYTES_PER_SECOND, fitsInMemory, memoryBudget, SAMPLE_RATE } from './pcm';
 import { parseClock } from './subtitles';
@@ -26,14 +26,8 @@ export const ffmpegBinary = (): string | null => {
   return ffmpegPath;
 };
 
-export type OnProgress = (percent: number) => void;
+type OnProgress = (percent: number) => void;
 
-/**
- * Runs ffmpeg to completion; stdout goes to `onData`, a non-zero exit becomes an error carrying stderr's tail.
- *
- * Progress rides on stderr: the input banner carries `Duration:` and `-progress pipe:2` adds `out_time_us=` lines
- * every half second, which together make a percentage. `-nostats` keeps the human-readable ticker out of it.
- */
 // The window never starts two conversions at once, so one handle is all it takes to stop the current run.
 let running: ReturnType<typeof spawn> | null = null;
 
@@ -42,16 +36,26 @@ export const cancelFfmpeg = (): void => {
   running?.kill('SIGKILL');
 };
 
-const runFfmpeg = (
-  args: string[],
-  onProgress?: OnProgress,
+type FfmpegHooks = {
+  onProgress?: OnProgress;
   // Returning a message aborts the run with it, as `onDuration` below does.
-  onData?: (chunk: Buffer) => string | null | void,
-  skip = 0, // seconds seeked past before decoding, so the percentage counts what is left and not the whole file
+  onData?: (chunk: Buffer) => string | null | void;
+  skip?: number; // seconds seeked past before decoding, so the percentage counts what is left and not the whole file
   // Called once, as soon as ffmpeg prints the length of the input. Returning a message aborts the run with it:
   // this is where a decode too big for the machine is turned down, before any of it is in memory.
-  onDuration?: (seconds: number) => string | null,
-  input?: Uint8Array, // written to stdin, for `-i pipe:0`
+  onDuration?: (seconds: number) => string | null;
+  input?: Uint8Array; // written to stdin, for `-i pipe:0`
+};
+
+/**
+ * Runs ffmpeg to completion; stdout goes to `onData`, a non-zero exit becomes an error carrying stderr's tail.
+ *
+ * Progress rides on stderr: the input banner carries `Duration:` and `-progress pipe:2` adds `out_time_us=` lines
+ * every half second, which together make a percentage. `-nostats` keeps the human-readable ticker out of it.
+ */
+const runFfmpeg = (
+  args: string[],
+  { onProgress, onData, skip = 0, onDuration, input }: FfmpegHooks = {},
 ): Promise<void> =>
   new Promise((resolve, reject) => {
     const binary = ffmpegBinary();
@@ -112,14 +116,14 @@ const runFfmpeg = (
     });
   });
 
+const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1);
+
 /**
  * Decodes the audio track of any media file ffmpeg can read into 16 kHz mono samples.
  *
  * ffmpeg writes raw `f32le` to stdout — the exact byte layout of a Float32Array, i.e. WAV without the
  * 44-byte header we would have to strip again anyway.
  */
-const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1);
-
 export const extractAudio = async (filePath: string, onProgress?: OnProgress, from = 0): Promise<Decoded> => {
   let duration = 0; // the container's own length, as ffmpeg's banner gives it
   const budget = memoryBudget(process.platform, os.freemem(), os.totalmem());
@@ -135,18 +139,20 @@ export const extractAudio = async (filePath: string, onProgress?: OnProgress, fr
   await runFfmpeg(
     ['-protocol_whitelist', 'file', ...(from > 0 ? ['-ss', String(from)] : []), '-i', filePath, '-vn', '-ac', '1',
       '-ar', String(SAMPLE_RATE), '-f', 'f32le', 'pipe:1'],
-    onProgress,
-    (chunk) => {
-      chunks.push(chunk);
-      decoded += chunk.length;
-      return refusal(decoded / BYTES_PER_SECOND);
-    },
-    from,
-    // ffmpeg reports the length of the whole file even when seeking past part of it, so a resumed run is
-    // measured by what is actually left to decode.
-    (seconds) => {
-      duration = seconds;
-      return refusal(Math.max(0, seconds - from));
+    {
+      onProgress,
+      onData: (chunk) => {
+        chunks.push(chunk);
+        decoded += chunk.length;
+        return refusal(decoded / BYTES_PER_SECOND);
+      },
+      skip: from,
+      // ffmpeg reports the length of the whole file even when seeking past part of it, so a resumed run is
+      // measured by what is actually left to decode.
+      onDuration: (seconds) => {
+        duration = seconds;
+        return refusal(Math.max(0, seconds - from));
+      },
     },
   );
 
@@ -211,11 +217,10 @@ export const encodeOpus = async (samples: Float32Array): Promise<Uint8Array<Arra
   await runFfmpeg(
     ['-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '1', '-i', 'pipe:0',
       '-c:a', 'libopus', '-b:a', '24k', '-f', 'ogg', 'pipe:1'],
-    undefined,
-    (chunk) => void chunks.push(chunk),
-    0,
-    undefined,
-    new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength),
+    {
+      onData: (chunk) => void chunks.push(chunk),
+      input: new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength),
+    },
   );
   return Buffer.concat(chunks);
 };
@@ -231,7 +236,7 @@ export const exportAudio = async (filePath: string, onProgress?: OnProgress): Pr
     // ponytail: 64 kbps is plenty for speech and passable for music; raise it if the export is meant for listening
     await runFfmpeg(
       ['-protocol_whitelist', 'file', '-y', '-i', filePath, '-vn', '-c:a', 'libopus', '-b:a', '64k', target],
-      onProgress,
+      { onProgress },
     );
   } catch (error) {
     fs.rmSync(folder, { recursive: true, force: true }); // stopped or failed: half a track is nobody's

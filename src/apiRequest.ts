@@ -6,6 +6,7 @@ import { net } from 'electron';
 import { aiKey, aiSettings } from './aiSettings';
 import { errorDetail, readCapped, type ApiRole } from './api';
 import { t } from './i18n';
+import { messageOf } from './lib/utils';
 
 // A transcription uploads ten minutes of audio; the summary engine reads a whole transcript and, when it translates,
 // writes as much as it reads — an hour and a half of subtitles is many minutes at a model's pace. The cap only
@@ -57,8 +58,7 @@ export const postApi = async (role: ApiRole, path: string, body: string | FormDa
       });
     } catch (error) {
       if (signal.aborted) throw error; // the timeout or the stop, told apart below
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(t().error.apiUnreachable(new URL(baseUrl).host, reason), { cause: error });
+      throw new Error(t().error.apiUnreachable(new URL(baseUrl).host, messageOf(error)), { cause: error });
     }
 
     if (Number(response.headers.get('content-length')) > MAX_REPLY) throw new Error(t().error.replyTooBig);

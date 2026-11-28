@@ -1,7 +1,7 @@
 /**
  * What Whisper eats, and the way to produce it without ffmpeg.
  *
- * One definition of the sample rate for all three sides: main decodes with ffmpeg, the worker consumes the
+ * One definition of the sample rate for all three sides: main decodes with ffmpeg, the engines consume the
  * samples, and the window falls back to the browser's own decoder when the machine has no ffmpeg.
  */
 // The extension is for node: `npm test` runs this module directly, and its type stripping resolves no
@@ -21,7 +21,7 @@ export const BYTES_PER_SECOND = SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT;
  * Whether a recording of this length can be decoded without running the machine out of memory.
  *
  * The samples exist twice at the same moment: the buffer main decodes into, and the structured clone the
- * window receives before it transfers them on to the worker. Half of what is free is the share this one job
+ * window receives and cuts into pieces for the engine. Half of what is free is the share this one job
  * may take — the rest is the model, the browser and whatever else the person is doing. A machine with plenty
  * of memory never meets this; a 4 GB one with a three-hour file does, and it should hear so before it spends
  * ten minutes decoding into a crash.
@@ -64,7 +64,7 @@ export const decodeInBrowser = async (bytes: Uint8Array): Promise<Float32Array> 
   source.connect(offline.destination);
   source.start();
 
-  // Copied out: the view belongs to an AudioBuffer we are about to drop, and the worker transfers what it gets.
+  // Copied out: the view belongs to an AudioBuffer we are about to drop.
   return new Float32Array((await offline.startRendering()).getChannelData(0));
 };
 

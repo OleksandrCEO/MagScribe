@@ -11,6 +11,7 @@ import {
   readReply,
   readSegments,
   rolesInUse,
+  speechFor,
   storedApis,
   updateKeys,
 } from './api.ts';
@@ -56,6 +57,23 @@ test('parseUpdate normalises a good update and keeps a missing key missing', () 
     parseUpdate(speechApi({ baseUrl: 'https://api.deepgram.com/v1', model: ' nova-3 ', key: ' dg ' }, 'deepgram')),
     speechApi({ baseUrl: 'https://api.deepgram.com/v1', model: 'nova-3', key: 'dg' }, 'deepgram'),
   );
+});
+
+test('speechFor tells Deepgram by its host and takes anything else as OpenAI-compatible', () => {
+  assert.equal(speechFor('https://api.deepgram.com/v1'), 'deepgram');
+  assert.equal(speechFor('https://deepgram.com'), 'deepgram');
+  assert.equal(speechFor('https://api.groq.com/openai/v1'), 'api');
+  assert.equal(speechFor('https://deepgram.com.evil.io/v1'), 'api');
+  assert.equal(speechFor('https://notdeepgram.com/v1'), 'api');
+  assert.equal(speechFor(''), 'api');
+});
+
+test('parseUpdate decides the transcription format by the address, whatever the window said', () => {
+  const deepgram = { baseUrl: 'https://api.deepgram.com/v1', model: 'nova-3' };
+  const groq = { baseUrl: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3' };
+  assert.equal(parseUpdate(speechApi(deepgram, 'api')).speech, 'deepgram');
+  assert.equal(parseUpdate(speechApi(groq, 'deepgram')).speech, 'api');
+  assert.equal(parseUpdate({ ...speechApi(deepgram), speech: 'whisper' }).speech, 'whisper');
 });
 
 test('parseUpdate refuses what main must not store', () => {

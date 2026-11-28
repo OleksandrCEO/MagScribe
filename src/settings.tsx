@@ -14,132 +14,14 @@ import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  AI_ENGINES,
-  rolesInUse,
-  type AiSettings,
-  type AiSettingsUpdate,
-  type ApiRole,
-  type Connection,
-  type SpeechEngine,
-} from '@/api';
+import { AI_ENGINES, rolesInUse, type AiSettings, type AiSettingsUpdate, type ApiRole, type Connection } from '@/api';
 import { formatSize, LANG_NAMES, UI_LANGS, type Strings, type UiLang } from '@/i18n';
 import { MODEL_IDS, MODELS, type ModelId, type ModelState } from '@/models';
-import { kindOf } from '@/formats';
 import type { LinkId } from '@/links';
-import type { SelectedFile } from '@/preload';
 import { DEFAULT_PROMPTS, PROMPT_FIELDS, type AiTask, type Prompts } from '@/prompts';
 import { DEEPGRAM, LOCAL, SUMMARY_PROVIDERS, type Provider } from '@/providers';
+import { HISTORY_MODES, TRANSLATE_LANGS, TRANSLATE_MODES, type TranslateMode } from '@/storage';
 import { cn } from 'cn';
-
-// Read by the window and by the command line's hidden one, which shares the origin and so the person's choices.
-export const LANG_KEY = 'lang';
-export const MODEL_KEY = 'model';
-export const SETUP_KEY = 'setup';
-
-// localStorage is keyed per origin and survives restarts. It can still throw (blocked storage), and a setting
-// that does not come back is not worth an error on screen.
-export const readSetting = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
-  try {
-    const saved = localStorage.getItem(key);
-    return allowed.some((value) => value === saved) ? (saved as T) : fallback;
-  } catch {
-    return fallback;
-  }
-};
-
-export const writeSetting = (key: string, value: string): void => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // see above: a setting that does not survive a restart is not an error
-  }
-};
-
-/** Free text, unlike the settings above it, so there is no list of allowed values to check against. */
-const readStored = (key: string, fallback: string): string => {
-  try {
-    return localStorage.getItem(key) ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
-
-export const readPrompts = (): Prompts =>
-  Object.fromEntries(
-    PROMPT_FIELDS.map(({ task, key }) => [task, readStored(key, DEFAULT_PROMPTS[task])]),
-  ) as Prompts;
-
-export const writePrompts = (prompts: Prompts): void => {
-  for (const { task, key } of PROMPT_FIELDS) writeSetting(key, prompts[task]);
-};
-
-/**
- * What the subtitles can be translated into: the languages of a typical YouTube translation list, codes as YouTube
- * takes them for a subtitle track. More can be added here; a stored choice keeps working, since it is filtered by it.
- */
-export const TRANSLATE_LANGS = [
-  'en', 'uk', 'ru', 'es', 'pt', 'fr', 'de', 'it', 'pl', 'nl', 'sv', 'no', 'da', 'fi', 'is', 'cs', 'tr', 'ar', 'hi',
-  'id', 'ja', 'ko', 'zh-Hans',
-];
-
-// Every language on the list, the ones ticked below it, or off. Every language is the default: the button is
-// there to save a routine, so the fewest clicks give the fullest result.
-export const TRANSLATE_MODES = ['all', 'pick', 'off'] as const;
-export type TranslateMode = (typeof TRANSLATE_MODES)[number];
-export const TRANSLATE_MODE_KEY = 'translate.mode';
-const TRANSLATE_KEY = 'translate.langs';
-
-/** The languages ticked for `pick`, in the list's own order; all of them until something was unticked. */
-export const readTranslateLangs = (): string[] => {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(TRANSLATE_KEY) ?? 'null');
-    return Array.isArray(saved) ? TRANSLATE_LANGS.filter((code) => saved.includes(code)) : TRANSLATE_LANGS;
-  } catch {
-    return TRANSLATE_LANGS;
-  }
-};
-
-export const writeTranslateLangs = (codes: string[]): void => writeSetting(TRANSLATE_KEY, JSON.stringify(codes));
-
-const HISTORY_KEY = 'history';
-export const HISTORY_MODES = ['on', 'off'] as const;
-export const HISTORY_MODE_KEY = 'history.mode';
-const HISTORY_SIZE = 5;
-
-const isSelectedFile = (value: unknown): value is SelectedFile => {
-  if (typeof value !== 'object' || value === null) return false;
-  const { path, name, size } = value as Record<string, unknown>;
-  return typeof path === 'string' && typeof name === 'string' && typeof size === 'number';
-};
-
-/** One entry of the history: the files of one run, in their order; a single file is a list of one. */
-export type HistoryEntry = SelectedFile[];
-
-/** What tells two entries apart: the same files in the same order are the same entry. */
-export const entryKey = (files: SelectedFile[]): string => files.map(({ path }) => path).join('\n');
-
-/** The runs «Транскрибувати» was pressed on, newest first. Only what was asked for, not what was dropped. */
-export const readHistory = (): HistoryEntry[] => {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]');
-    if (!Array.isArray(saved)) return [];
-    // A single file stored before batches were a thing is a run of one. A file from before the format check could
-    // be anything; it would only be refused on a click.
-    return saved
-      .map((entry: unknown) => (Array.isArray(entry) ? entry : [entry]))
-      .filter((files) => files.length > 0 && files.every((file) => isSelectedFile(file) && kindOf(file.name) !== null))
-      .slice(0, HISTORY_SIZE);
-  } catch {
-    return [];
-  }
-};
-
-/** The run on top of the history, once: the same files again move their entry up instead of adding a row. */
-export const withRecent = (history: HistoryEntry[], files: SelectedFile[]): HistoryEntry[] =>
-  [files, ...history.filter((entry) => entryKey(entry) !== entryKey(files))].slice(0, HISTORY_SIZE);
-
-export const writeHistory = (entries: HistoryEntry[]): void => writeSetting(HISTORY_KEY, JSON.stringify(entries));
 
 /** «Німецька», «German»: the language's name in the interface's language, from the browser's own data. */
 export const languageName = (code: string, lang: UiLang): string => {
@@ -358,11 +240,14 @@ function Choice<T extends string>({
   );
 }
 
-// The popup both dropdowns open: the app menu's look, positioned against the viewport so the modal's own scrolling
-// cannot clip it.
+/** The look of every popup: the app menu and the dropdowns of the settings. */
+export const popoverClass =
+  'rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-[0_18px_48px_-20px_rgb(0_0_0/0.55)]';
+
+// The popup both dropdowns open, positioned against the viewport so the modal's own scrolling cannot clip it.
 const popupClass = cn(
-  'max-h-[min(18rem,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto rounded-xl border',
-  'bg-popover p-1.5 text-popover-foreground shadow-[0_18px_48px_-20px_rgb(0_0_0/0.55)] outline-hidden',
+  popoverClass,
+  'max-h-[min(18rem,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto outline-hidden',
   'scrollbar-inset',
 );
 const itemClass =
@@ -501,11 +386,12 @@ function ModelField({
 
 const inputClass = 'text-[13px] md:text-[13px] dark:bg-background';
 
-type Form = Pick<AiSettings, 'engine' | 'speech'> & { apis: Record<ApiRole, Connection> };
+// The transcription as the form knows it: local, or an API — which format that API speaks, main decides by address.
+type Form = Pick<AiSettings, 'engine'> & { speech: 'whisper' | 'api'; apis: Record<ApiRole, Connection> };
 
 const formOf = ({ engine, speech, apis }: AiSettings): Form => ({
   engine,
-  speech,
+  speech: speech === 'whisper' ? 'whisper' : 'api',
   apis: {
     speech: { baseUrl: apis.speech.baseUrl, model: apis.speech.model },
     summary: { baseUrl: apis.summary.baseUrl, model: apis.summary.model },
@@ -516,25 +402,16 @@ const formOf = ({ engine, speech, apis }: AiSettings): Form => ({
 const fill = (preset: Provider | null): Connection =>
   preset ? { baseUrl: preset.baseUrl, model: preset.models[0]?.id ?? '' } : { baseUrl: '', model: '' };
 
-/** Which API the transcription address is: Deepgram speaks a format of its own, anything else is OpenAI-compatible. */
-const speechFor = (baseUrl: string): SpeechEngine => {
-  try {
-    return /(^|\.)deepgram\.com$/.test(new URL(baseUrl).hostname) ? 'deepgram' : 'api';
-  } catch {
-    return 'api'; // not an address yet; main refuses it on its own
-  }
-};
-
 /** The form with the transcription on an API: the one set up before, or Deepgram when there is none. */
 const withApiSpeech = (form: Form): Form => {
   const speech = form.apis.speech.baseUrl ? form.apis.speech : fill(DEEPGRAM);
-  return { ...form, speech: speechFor(speech.baseUrl), apis: { ...form.apis, speech } };
+  return { ...form, speech: 'api', apis: { ...form.apis, speech } };
 };
 
 type EnginesProps = {
   s: Strings;
   open: boolean;
-  busy: boolean; // a run is going on: «Перевірити» would race its request for the one cancel handle in main
+  busy: boolean; // a run is going on: its stop cancels every request in main, «Перевірити»'s included
   // The first-run form: the two engines and a key for each API, no addresses, models or «Перевірити».
   // `modelSize` labels the model's button, `onDone` gets what was saved.
   setup?: { modelSize: string; onDone: (settings: AiSettings) => void };
@@ -589,8 +466,7 @@ function EnginesSection({ s, open, busy, setup, models, prompts }: EnginesProps)
       ...next.apis[role],
       ...(rolesInUse(next).includes(role) && keys[role] && { key: keys[role] }),
     });
-    const speech = next.speech === 'whisper' ? 'whisper' : speechFor(next.apis.speech.baseUrl);
-    return { ...next, speech, apis: { speech: withKey('speech'), summary: withKey('summary') } };
+    return { ...next, apis: { speech: withKey('speech'), summary: withKey('summary') } };
   };
 
   /**
@@ -779,7 +655,7 @@ function EnginesSection({ s, open, busy, setup, models, prompts }: EnginesProps)
         <div className="flex items-center justify-between gap-4">
           <span className="text-[13px] font-medium">{s.settings.speechEngine}</span>
           <Choice
-            value={form.speech === 'whisper' ? 'whisper' : 'api'}
+            value={form.speech}
             options={[
               { value: 'whisper', label: setup ? s.setup.model(setup.modelSize) : s.settings.speechEngines.whisper },
               // With nothing set up yet, the API is Deepgram (withApiSpeech), so the first run names it.
@@ -1112,7 +988,6 @@ export function ConfirmDialog({
   );
 }
 
-/** `engine` is the adapter line the status bar shows, or null while the model is still loading. */
 /** What the About window credits, in that order; the names are links (links.ts), the roles are translated. */
 const CREDITS = [
   { id: 'transcribeCpp', name: 'transcribe.cpp', licence: 'MIT' },

@@ -9,7 +9,7 @@ import { toSegments, type Segment } from './subtitles.ts';
 
 // `claude` and `codex` are the CLIs of those names; `off` hides «Опрацювати» and the chapters.
 export const AI_ENGINES = ['claude', 'codex', 'api', 'off'] as const;
-export type AiEngine = (typeof AI_ENGINES)[number];
+type AiEngine = (typeof AI_ENGINES)[number];
 // `api` is any OpenAI-compatible `/audio/transcriptions`; Deepgram speaks a format of its own.
 export const SPEECH_ENGINES = ['whisper', 'api', 'deepgram'] as const;
 export type SpeechEngine = (typeof SPEECH_ENGINES)[number];
@@ -64,7 +64,8 @@ export const parseBaseUrl = (input: string): string | null => {
   return url.href.replace(/\/+$/, '');
 };
 
-const fieldsOf = (raw: unknown): Record<string, unknown> =>
+/** An object's fields to check one by one; anything that is not an object has none. */
+export const fieldsOf = (raw: unknown): Record<string, unknown> =>
   (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
 
 /** One API out of an update; `needed` when its engine is on, and then the address and the model must be there. */
@@ -82,9 +83,19 @@ const parseConnection = (raw: unknown, needed: boolean): Connection & { key?: st
   return { baseUrl: url, model: model.trim(), ...(key !== undefined && { key: key.trim() }) };
 };
 
+/** Which API a transcription address is: Deepgram speaks a format of its own, anything else is OpenAI-compatible. */
+export const speechFor = (baseUrl: string): Exclude<SpeechEngine, 'whisper'> => {
+  try {
+    return /(^|\.)deepgram\.com$/.test(new URL(baseUrl).hostname) ? 'deepgram' : 'api';
+  } catch {
+    return 'api'; // not an address: parseBaseUrl has refused it already, or nothing is set
+  }
+};
+
 /**
  * Checks what the settings window sent before main stores any of it. The renderer is not trusted with the keys'
- * destinations, so this is the gate, not a convenience. Throws a message the window can show as it is.
+ * destinations, so this is the gate, not a convenience. Throws a message the window can show as it is. The window
+ * says only whether the transcription goes to an API; which format that API speaks follows from its address here.
  */
 export const parseUpdate = (raw: unknown): AiSettingsUpdate => {
   const fields = fieldsOf(raw);
@@ -95,7 +106,8 @@ export const parseUpdate = (raw: unknown): AiSettingsUpdate => {
   const apis = fieldsOf(fields.apis);
   const inUse = rolesInUse({ engine, speech });
   const [speechApi, summaryApi] = API_ROLES.map((role) => parseConnection(apis[role], inUse.includes(role)));
-  return { engine, speech, apis: { speech: speechApi, summary: summaryApi } };
+  const format = speech === 'whisper' ? 'whisper' : speechFor(speechApi.baseUrl);
+  return { engine, speech: format, apis: { speech: speechApi, summary: summaryApi } };
 };
 
 /**
@@ -148,7 +160,6 @@ export const updateKeys = (
 export const keyFor = ({ apis, keys }: StoredApis, role: ApiRole): string | null =>
   Object.hasOwn(keys, apis[role].baseUrl) ? keys[apis[role].baseUrl] : null;
 
-/** The body of a chat completion: the instruction as the system message, the transcript as the user's. */
 /** A reply body as text, refused once it passes `max` bytes: content-length is optional, and it may lie. */
 export const readCapped = async (body: ReadableStream<Uint8Array> | null, max: number): Promise<string> => {
   if (body === null) return '';
@@ -168,6 +179,7 @@ export const readCapped = async (body: ReadableStream<Uint8Array> | null, max: n
   }
 };
 
+/** The body of a chat completion: the instruction as the system message, the transcript as the user's. */
 export const chatRequest = (model: string, prompt: string, input: string) => ({
   model,
   messages: [
