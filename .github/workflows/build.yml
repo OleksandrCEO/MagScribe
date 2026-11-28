@@ -29,7 +29,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest] # macos-latest is Apple Silicon
+        # macos-latest is Apple Silicon. Ubuntu stays on 24.04: 26.04 brings rpm 6, which runs %install in a build
+        # dir of its own, and electron-installer-redhat 4.0.0's spec (`cp -r usr/*`) then finds nothing.
+        os: [windows-latest, macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
