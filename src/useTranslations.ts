@@ -1,20 +1,15 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type { Strings } from '@/i18n';
-import { errorText } from '@/lib/utils';
-import { languageName } from '@/settings';
-import { TRANSLATE_LANGS, type TranslateMode } from '@/storage';
-import { srtParts, translateSrt } from '@/subtitles';
+import { errorText, inPool } from '@/lib/utils';
+import { translateTargets, type TranslateMode } from '@/storage';
+import { srtParts, TRANSLATE_AT_ONCE, translateInto } from '@/subtitles';
 
 // One language of the translations screen: waiting for its turn, with the engine, done, or refused.
 export type Translation =
   | { state: 'queued' | 'running' }
   | { state: 'done'; srt: string }
   | { state: 'failed'; error: string };
-
-// Languages translated at once. Each goes on its own, so one failure costs one language; more at once
-// would only run into the API's rate limits or load the machine with CLI processes.
-const TRANSLATE_AT_ONCE = 3;
 
 type Options = {
   s: Strings;
@@ -40,9 +35,7 @@ export function useTranslations({ s, subtitles, original, mode, langs, prompt, b
   const [openCode, setOpenCode] = useState<string | null>(null); // the language open on the translations screen
 
   // The languages the button translates into; the subtitles' own is skipped.
-  const targets = (mode === 'all' ? TRANSLATE_LANGS : mode === 'pick' ? langs : []).filter(
-    (code) => code !== original,
-  );
+  const targets = translateTargets(mode, langs, original);
   // Every row the list shows: the languages the settings ask for, and any finished before the settings changed.
   const rows = [...new Set([...targets, ...Object.keys(translations)])].filter((code) => code !== original);
   // The speech language is the original's own: a translation into it, left from another choice, is not offered.
@@ -54,11 +47,10 @@ export function useTranslations({ s, subtitles, original, mode, langs, prompt, b
   const open = openCode === null ? undefined : translations[openCode];
   const openSrt = open?.state === 'done' ? open.srt : '';
 
-  /** Every language on its own, a few at a time, on the summary engine; see `translateSrt` for one language. */
+  /** Every language on its own, a few at a time, on the summary engine; see `translateInto` for one language. */
   const translate = async (codes: string[]): Promise<void> => {
     const parts = srtParts(subtitles);
     if (parts.flat().length === 0 || codes.length === 0) return;
-    const queue = [...codes];
     let finished = 0;
 
     const stopped = work.begin();
@@ -66,33 +58,26 @@ export function useTranslations({ s, subtitles, original, mode, langs, prompt, b
     setTranslations((current) => ({ ...current, ...queued }));
     work.show(0, codes.length);
 
-    const worker = async (): Promise<void> => {
-      while (!stopped()) {
-        const code = queue.shift();
-        if (code === undefined) return;
-        setTranslations((current) => ({ ...current, [code]: { state: 'running' } }));
-        const target = `Target language: ${languageName(code, 'en')} (${code})`;
-        // A stop between two batches sends nothing more: the next request is refused before it goes out.
-        const ask = (lines: string): Promise<string> =>
-          stopped()
-            ? Promise.reject(new Error('stopped'))
-            : window.api.runAi('translate', `${target}\n\n${lines}`, prompt);
-        let result: Translation;
-        try {
-          const srt = await translateSrt(parts, ask);
-          result = srt === null ? { state: 'failed', error: s.error.translationBroken } : { state: 'done', srt };
-        } catch (error) {
-          result = { state: 'failed', error: errorText(error) };
-        }
-        if (stopped()) return; // stopped while the engine was writing: the answer is not wanted any more
-        setTranslations((current) => ({ ...current, [code]: result }));
-        finished += 1;
-        work.show(finished, codes.length);
+    // A stop between two batches sends nothing more: the next request is refused before it goes out.
+    const run = (input: string): Promise<string> =>
+      stopped() ? Promise.reject(new Error('stopped')) : window.api.runAi('translate', input, prompt);
+    const one = async (code: string): Promise<void> => {
+      setTranslations((current) => ({ ...current, [code]: { state: 'running' } }));
+      let result: Translation;
+      try {
+        const srt = await translateInto(parts, code, run);
+        result = srt === null ? { state: 'failed', error: s.error.translationBroken } : { state: 'done', srt };
+      } catch (error) {
+        result = { state: 'failed', error: errorText(error) };
       }
+      if (stopped()) return; // stopped while the engine was writing: the answer is not wanted any more
+      setTranslations((current) => ({ ...current, [code]: result }));
+      finished += 1;
+      work.show(finished, codes.length);
     };
 
     try {
-      await Promise.all(Array.from({ length: Math.min(TRANSLATE_AT_ONCE, codes.length) }, worker));
+      await inPool(codes, TRANSLATE_AT_ONCE, one, stopped);
     } finally {
       if (!stopped()) work.end(); // a stop has cleared the job and the unfinished languages itself
     }

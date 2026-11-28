@@ -1,6 +1,5 @@
 import { cn } from 'cn';
-import type { Strings, UiLang } from '@/i18n';
-import { languageName } from '@/settings';
+import { languageName, type Strings, type UiLang } from '@/i18n';
 import { countCues } from '@/subtitles';
 import type { Translation } from '@/useTranslations';
 

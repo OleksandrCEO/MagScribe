@@ -15,19 +15,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { AI_ENGINES, rolesInUse, type AiSettings, type AiSettingsUpdate, type ApiRole, type Connection } from '@/api';
-import { formatSize, LANG_NAMES, UI_LANGS, type Strings, type UiLang } from '@/i18n';
+import { formatSize, LANG_NAMES, languageName, UI_LANGS, type Strings, type UiLang } from '@/i18n';
 import { MODEL_IDS, MODELS, type ModelId, type ModelState } from '@/models';
 import type { LinkId } from '@/links';
 import { DEFAULT_PROMPTS, PROMPT_FIELDS, type AiTask, type Prompts } from '@/prompts';
 import { DEEPGRAM, LOCAL, SUMMARY_PROVIDERS, type Provider } from '@/providers';
 import { HISTORY_MODES, TRANSLATE_LANGS, TRANSLATE_MODES, type TranslateMode } from '@/storage';
 import { cn } from 'cn';
-
-/** «Німецька», «German»: the language's name in the interface's language, from the browser's own data. */
-export const languageName = (code: string, lang: UiLang): string => {
-  const name = new Intl.DisplayNames([lang], { type: 'language' }).of(code) ?? code;
-  return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
-};
 
 /**
  * The two bits of markup a translated line may carry: `*emphasis*` and `` `code` ``. Keeping them inside the

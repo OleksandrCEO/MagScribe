@@ -170,7 +170,7 @@ export const extractAudio = async (filePath: string, onProgress?: OnProgress, fr
 
 // What mkdtemp names the export folder, and what the cleanup looks for: narrow enough to miss anything else of
 // ours in temp (a `magscribe-result` link from a Nix build).
-const EXPORT_PREFIX = 'magscribe-export-';
+export const EXPORT_PREFIX = 'magscribe-export-';
 
 // Only one exported track lives at a time: a new export or quitting removes the previous one from temp.
 let lastExport: string | null = null;
@@ -187,18 +187,37 @@ export const discardExport = (): void => {
 };
 
 /**
- * Export folders a crash left behind: `discardExport` runs on the way out, and a process that died another way
- * never got there. A day old, so a second instance started right now never takes the export of the first.
+ * A private temporary folder (0700) of this process — an export, a command-line run's profile. Its name carries the
+ * process id, so a later sweep can tell whether anyone still uses it. A private directory rather than a predictable
+ * name in a world-readable /tmp: the recording is the user's, and ffmpeg's `-y` would follow a symlink put there first.
  */
-export const discardStaleExports = (): void => {
+export const makeTemp = (prefix: string): string =>
+  fs.mkdtempSync(path.join(app.getPath('temp'), `${prefix}${process.pid}-`));
+
+const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0); // signal 0 sends nothing: it only asks whether the process is there
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'; // there, but someone else's
+  }
+};
+
+/**
+ * Temporary folders of ours that a process left behind, by their prefix: a crash never reaches the way out, and
+ * Chromium writes a profile's last files after a command-line run removed its folder. A folder goes once the
+ * process named in it is gone; one without a process id (an older version made it) a day after its last change.
+ */
+export const discardStaleTemp = (prefix: string): void => {
   const temp = app.getPath('temp');
   try {
     for (const entry of fs.readdirSync(temp)) {
-      if (!entry.startsWith(EXPORT_PREFIX)) continue;
+      if (!entry.startsWith(prefix)) continue;
       const dir = path.join(temp, entry);
       const stat = fs.lstatSync(dir); // a link is not a folder mkdtemp made, whatever it points at
-      const stale = stat.isDirectory() && Date.now() - stat.mtimeMs > 24 * 3600_000;
-      if (stale) fs.rmSync(dir, { recursive: true, force: true });
+      const pid = Number(/^(\d+)-/.exec(entry.slice(prefix.length))?.[1]);
+      const gone = Number.isInteger(pid) ? !isRunning(pid) : Date.now() - stat.mtimeMs > 24 * 3600_000;
+      if (stat.isDirectory() && gone) fs.rmSync(dir, { recursive: true, force: true });
     }
   } catch {
     // an unreadable temp folder is not worth an error on startup; the leftovers just stay
@@ -228,9 +247,7 @@ export const encodeOpus = async (samples: Float32Array): Promise<Uint8Array<Arra
 /** Re-encodes the audio track to OGG/Opus in the temp folder — the container Telegram plays as a voice message. */
 export const exportAudio = async (filePath: string, onProgress?: OnProgress): Promise<ExportedAudio> => {
   discardExport();
-  // A private directory (0700) rather than a predictable name in a world-readable /tmp: the recording is the
-  // user's, and `-y` would happily follow a symlink someone else put there first.
-  const folder = fs.mkdtempSync(path.join(app.getPath('temp'), EXPORT_PREFIX));
+  const folder = makeTemp(EXPORT_PREFIX);
   const target = path.join(folder, 'export.ogg');
   try {
     // ponytail: 64 kbps is plenty for speech and passable for music; raise it if the export is meant for listening

@@ -1,13 +1,16 @@
 /**
  * What the window keeps in localStorage: the plain settings, the edited prompts, the translation languages and the
- * history. No React and no electron: the window, the command line's hidden one (same origin, so the same choices)
- * and `storage.test.ts` read it.
+ * history. No React and no electron: the window, the command line's hidden one and `storage.test.ts` read it.
+ *
+ * The command line runs next to the window, in a process of its own whose localStorage starts empty: Chromium keeps
+ * the window's locked. So every write hands main the whole set, main keeps it as settings.json, and a command-line
+ * run starts from that copy (see headless.ts).
  */
 import { kindOf } from './formats.ts';
 import type { SelectedFile } from './ipc';
 import { DEFAULT_PROMPTS, PROMPT_FIELDS, type Prompts } from './prompts.ts';
 
-// Read by the window and by the command line's hidden one, which shares the origin and so the person's choices.
+// Read by the window and by the command line's hidden one, which starts from a copy of the window's settings.
 export const LANG_KEY = 'lang';
 export const MODEL_KEY = 'model';
 export const SETUP_KEY = 'setup';
@@ -29,6 +32,43 @@ export const writeSetting = (key: string, value: string): void => {
   } catch {
     // see above: a setting that does not survive a restart is not an error
   }
+  mirrorSettings();
+};
+
+// What settings.json may hold: a setting is short, the history is five runs, a prompt is at most MAX_PROMPT.
+const MAX_SETTINGS = 1 << 20;
+
+/** Every setting the window holds, as one map. */
+export const settingsSnapshot = (): Record<string, string> => {
+  const all: Record<string, string> = {};
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key !== null) all[key] = localStorage.getItem(key) ?? '';
+    }
+  } catch {
+    // blocked storage: there is nothing to hand over
+  }
+  return all;
+};
+
+/** Hands main the whole set for settings.json. Without the bridge (the tests) there is no one to hand it to. */
+export const mirrorSettings = (): void => {
+  try {
+    window.api.mirrorSettings(settingsSnapshot());
+  } catch {
+    // no bridge
+  }
+};
+
+/** A settings map that crossed a boundary — the bridge, or settings.json from disk; null when it is not one. */
+export const parseSettings = (raw: unknown): Record<string, string> | null => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const entries = Object.entries(raw);
+  if (!entries.every(([, value]) => typeof value === 'string')) return null;
+  const size = entries.reduce((total, [key, value]) => total + key.length + (value as string).length, 0);
+  if (size > MAX_SETTINGS) return null;
+  return Object.fromEntries(entries) as Record<string, string>;
 };
 
 /** Free text, unlike the settings above it, so there is no list of allowed values to check against. */
@@ -65,6 +105,8 @@ export type TranslateMode = (typeof TRANSLATE_MODES)[number];
 export const TRANSLATE_MODE_KEY = 'translate.mode';
 const TRANSLATE_KEY = 'translate.langs';
 
+export const readTranslateMode = (): TranslateMode => readSetting(TRANSLATE_MODE_KEY, TRANSLATE_MODES, 'all');
+
 /** The languages ticked for `pick`, in the list's own order; all of them until something was unticked. */
 export const readTranslateLangs = (): string[] => {
   try {
@@ -76,6 +118,10 @@ export const readTranslateLangs = (): string[] => {
 };
 
 export const writeTranslateLangs = (codes: string[]): void => writeSetting(TRANSLATE_KEY, JSON.stringify(codes));
+
+/** The languages a translation goes into: what the mode asks for, without `original`, the subtitles' own language. */
+export const translateTargets = (mode: TranslateMode, langs: string[], original: string | null): string[] =>
+  (mode === 'all' ? TRANSLATE_LANGS : mode === 'pick' ? langs : []).filter((code) => code !== original);
 
 const HISTORY_KEY = 'history';
 // Shown or hidden; the runs are recorded either way. The stored words stay `on`/`off`, so a saved choice still reads.

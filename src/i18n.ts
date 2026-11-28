@@ -21,6 +21,12 @@ export const LANG_NAMES: Record<UiLang, string> = { uk: 'Українська', 
 /** A BCP 47 tag (`navigator.language`, `app.getLocale()`) → the closest language we have. */
 export const pickUiLang = (tag: string): UiLang => (tag.toLowerCase().startsWith('uk') ? 'uk' : 'en');
 
+/** «Німецька», «German»: the language's name in the interface's language, from the browser's own data. */
+export const languageName = (code: string, lang: UiLang): string => {
+  const name = new Intl.DisplayNames([lang], { type: 'language' }).of(code) ?? code;
+  return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
+};
+
 /** 1 слово · 2 слова · 5 слів. Ukrainian needs all three, and the one-liner is cheaper than reading «1 слів». */
 const plural = (n: number, one: string, few: string, many: string): string =>
   n % 10 === 1 && n % 100 !== 11
@@ -363,15 +369,23 @@ const uk = {
   // The command line (see cli.ts). Progress and errors go to stderr; stdout carries nothing but the result.
   cli: {
     notAFile: (file: string): string => `Не файл: ${file}`,
-    notMedia: (file: string): string => `Не відео й не аудіо: ${file}`,
-    busy: 'MagScribe уже запущений. Закрий його вікно й повтори команду.',
-    guiBlocked: 'MagScribe зараз розпізнає файл із командного рядка. Відкрий вікно, коли він закінчить.',
     noModel: (name: string): string =>
       `Модель ${name} ще не завантажена. Відкрий MagScribe і завантаж її у вікні — командний рядок `
       + 'сам нічого не качає.',
     engine: (adapter: string): string => `Рушій: ${adapter}`,
     reading: (percent: number): string => `Читаю звук: ${percent}%`,
     transcribing: (percent: number): string => `Розпізнаю: ${percent}%`,
+    file: (index: number, total: number, name: string): string => `Файл ${index} з ${total}: ${name}`,
+    summary: 'Пишу конспект…',
+    chapters: 'Складаю таймкоди…',
+    chaptersApart: 'У субтитрах кілька файлів, кожен зі своїми таймкодами: розділи для них не складаються.',
+    translating: (count: number): string => `Перекладаю на мов: ${count}`,
+    translated: (language: string): string => `Готово: ${language}`,
+    translateFailed: (language: string, error: string): string => `Не перекладено, ${language}: ${error}`,
+    translateOff: 'Переклад вимкнено в налаштуваннях: вибери мови у вікні MagScribe.',
+    exporting: (percent: number): string => `Аудіодоріжка: ${percent}%`,
+    written: (file: string): string => `Записано: ${file}`,
+    exists: (file: string): string => `Файл уже є, не замінюю: ${file}`,
   },
 
   /** The macOS app menu; elsewhere the app has no menu bar. */
@@ -703,15 +717,23 @@ const en: typeof uk = {
 
   cli: {
     notAFile: (file: string): string => `Not a file: ${file}`,
-    notMedia: (file: string): string => `Neither video nor audio: ${file}`,
-    busy: 'MagScribe is already running. Close its window and run the command again.',
-    guiBlocked: 'MagScribe is transcribing a file from the command line. Open the window once it is done.',
     noModel: (name: string): string =>
       `The ${name} model is not downloaded yet. Open MagScribe and download it there — the command line `
       + 'downloads nothing.',
     engine: (adapter: string): string => `Engine: ${adapter}`,
     reading: (percent: number): string => `Reading audio: ${percent}%`,
     transcribing: (percent: number): string => `Transcribing: ${percent}%`,
+    file: (index: number, total: number, name: string): string => `File ${index} of ${total}: ${name}`,
+    summary: 'Writing the summary…',
+    chapters: 'Writing the chapters…',
+    chaptersApart: 'The subtitles hold several files, each with timings of its own: they make no chapters.',
+    translating: (count: number): string => `Translating into ${count} languages`,
+    translated: (language: string): string => `Done: ${language}`,
+    translateFailed: (language: string, error: string): string => `Not translated, ${language}: ${error}`,
+    translateOff: 'Translation is off in the settings: pick the languages in the MagScribe window.',
+    exporting: (percent: number): string => `Audio track: ${percent}%`,
+    written: (file: string): string => `Written: ${file}`,
+    exists: (file: string): string => `The file is already there, not replacing it: ${file}`,
   },
 
   menu: {

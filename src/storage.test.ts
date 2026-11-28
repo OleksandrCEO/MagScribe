@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import {
+  parseSettings,
   readHistory,
   readPrompts,
   readSetting,
   readTranslateLangs,
   TRANSLATE_LANGS,
+  translateTargets,
   withRecent,
   writeHistory,
   writeTranslateLangs,
@@ -76,4 +78,17 @@ test('readTranslateLangs keeps the list order and drops a code the list does not
   assert.deepEqual(readTranslateLangs(), []);
   stored.set('translate.langs', '"en"');
   assert.deepEqual(readTranslateLangs(), TRANSLATE_LANGS);
+});
+
+test('translateTargets follows the mode and skips the original language', () => {
+  assert.deepEqual(translateTargets('pick', ['uk', 'de'], 'uk'), ['de']);
+  assert.deepEqual(translateTargets('all', [], null), TRANSLATE_LANGS);
+  assert.deepEqual(translateTargets('off', ['de'], null), []);
+});
+
+test('parseSettings takes a map of strings and nothing else', () => {
+  assert.deepEqual(parseSettings({ lang: 'uk', model: 'turbo' }), { lang: 'uk', model: 'turbo' });
+  assert.equal(parseSettings({ lang: 1 }), null);
+  assert.equal(parseSettings(['uk']), null);
+  assert.equal(parseSettings({ big: 'x'.repeat(2 << 20) }), null);
 });

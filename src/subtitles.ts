@@ -1,3 +1,5 @@
+import { languageName } from './i18n.ts';
+
 /** One timestamped piece of speech — a subtitle line, and the unit the chapter prompt reads. */
 export type Segment = { start: number; end: number; text: string };
 
@@ -219,8 +221,25 @@ export const translateSrt = async (parts: Cue[][], ask: (lines: string) => Promi
   return withPartTexts(parts, texts);
 };
 
+// Languages translated at once. Each goes on its own, so one failure costs one language; more at once
+// would only run into the API's rate limits or load the machine with CLI processes.
+export const TRANSLATE_AT_ONCE = 3;
+
+/** `translateSrt` into one language: every request opens with the language it is for. */
+export const translateInto = (
+  parts: Cue[][],
+  code: string,
+  run: (input: string) => Promise<string>,
+): Promise<string | null> => {
+  const target = `Target language: ${languageName(code, 'en')} (${code})`;
+  return translateSrt(parts, (lines) => run(`${target}\n\n${lines}`));
+};
+
 /** One finished file of a run: its text, its timings from its own zero, and how long the file runs. */
 export type Part = { text: string; segments: Segment[]; duration: number };
+
+/** A whole run as one result: the text, the segments and the .srt. */
+export type Run = { text: string; segments: Segment[]; srt: string };
 
 /**
  * The text of a run's files. Merged, they are paragraphs of one recording and a file with no speech leaves no gap;
@@ -238,8 +257,28 @@ export const runText = (texts: string[], merged: boolean): string =>
  * A run's files as one result: the text, the segments and the .srt. Merged, the timings run on across the files and
  * the .srt is one; apart, each file keeps its own timings and the .srt has a rule between files, like the text.
  */
-export const assembleRun = (parts: Part[], merged: boolean): { text: string; segments: Segment[]; srt: string } => {
+export const assembleRun = (parts: Part[], merged: boolean): Run => {
   const segments = merged ? mergeParts(parts) : parts.flatMap((part) => part.segments);
   const srt = merged ? toSrt(segments) : `${joinParts(parts.map((part) => toSrt(part.segments)))}\n`;
   return { text: runText(parts.map((part) => part.text), merged), segments, srt };
+};
+
+/**
+ * An opened .srt/.vtt or .txt/.md as a run: no engine, the file is the result. Subtitles become a clean .srt (a .vtt
+ * included), and those of several files, as a run without «merge» saves them, come back apart at their rules. A text
+ * has no timings. Null when the file is not UTF-8 — a cp1251 .srt would otherwise open as mojibake.
+ */
+export const documentRun = (bytes: Uint8Array, kind: 'subtitles' | 'text'): Run | null => {
+  let content: string;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+  if (kind === 'text') return { text: content.trim(), segments: [], srt: '' };
+  const parts = splitParts(content).map(fromSubtitles);
+  return assembleRun(
+    parts.map((segments) => ({ text: segments.map((cue) => cue.text).join(' '), segments, duration: 0 })),
+    false,
+  );
 };

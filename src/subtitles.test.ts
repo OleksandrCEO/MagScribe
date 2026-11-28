@@ -4,6 +4,7 @@ import {
   assembleRun,
   countChapters,
   countCues,
+  documentRun,
   isSegment,
   translateSrt,
   fromNumbered,
@@ -21,6 +22,7 @@ import {
   toSegments,
   toSrt,
   toTimedText,
+  translateInto,
   withTexts,
   wordsToLines,
 } from './subtitles.ts';
@@ -316,4 +318,24 @@ test('isSegment takes two finite times and a text, nothing else', () => {
 test('countChapters counts the lines that start with a timecode', () => {
   assert.equal(countChapters('Here are the chapters:\n00:00 - Intro\n 1:05:10 - End\n\n- no time'), 2);
   assert.equal(countChapters(''), 0);
+});
+
+test('documentRun opens subtitles apart at their rules, a text as it is, and refuses what is not UTF-8', () => {
+  const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const srt = '1\n00:00:01,000 --> 00:00:02,000\nА\n\n-----\n\n1\n00:00:00,500 --> 00:00:01,000\nБ\n';
+  const opened = documentRun(bytes(srt), 'subtitles');
+  assert.equal(opened?.segments.length, 2);
+  assert.equal(hasParts(opened?.srt ?? ''), true);
+  assert.deepEqual(documentRun(bytes('  нотатки \n'), 'text'), { text: 'нотатки', segments: [], srt: '' });
+  assert.equal(documentRun(new Uint8Array([0xcf, 0xf0, 0xe8]), 'text'), null); // «При» in cp1251
+});
+
+test('translateInto names the language at the top of every request', async () => {
+  const asked: string[] = [];
+  const srt = await translateInto(srtParts('1\n00:00:00,000 --> 00:00:01,000\nПривіт\n'), 'de', async (input) => {
+    asked.push(input);
+    return '1. Hallo';
+  });
+  assert.deepEqual(asked, ['Target language: German (de)\n\n1. Привіт']);
+  assert.equal(srt, '1\n00:00:00,000 --> 00:00:01,000\nHallo\n');
 });

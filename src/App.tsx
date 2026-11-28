@@ -23,14 +23,13 @@ import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
-import { formatSize, pickUiLang, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
+import { formatSize, languageName, pickUiLang, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
 import { THEMES, type Decoded, type ExportedAudio, type SelectedFile, type Theme } from '@/ipc';
 import { MODELS } from '@/models';
 import type { AiTask, Prompts } from '@/prompts';
 import {
   AboutDialog,
   ConfirmDialog,
-  languageName,
   ModelPicker,
   popoverClass,
   SettingsDialog,
@@ -45,9 +44,9 @@ import {
   readPrompts,
   readSetting,
   readTranslateLangs,
+  readTranslateMode,
   SETUP_KEY,
   TRANSLATE_MODE_KEY,
-  TRANSLATE_MODES,
   withRecent,
   writeHistory,
   writePrompts,
@@ -65,10 +64,9 @@ import {
   assembleRun,
   countChapters,
   countCues,
-  fromSubtitles,
+  documentRun,
   hasParts,
   runText,
-  splitParts,
   timecode,
   toTimedText,
   type Part,
@@ -184,9 +182,7 @@ export default function App() {
   const [elapsed, setElapsed] = useState<number | null>(null); // seconds the last finished run took
   const [summary, setSummary] = useState('');
   const [chapters, setChapters] = useState('');
-  const [translateMode, setTranslateMode] = useState<TranslateMode>(() =>
-    readSetting(TRANSLATE_MODE_KEY, TRANSLATE_MODES, 'all'),
-  );
+  const [translateMode, setTranslateMode] = useState<TranslateMode>(readTranslateMode);
   const [translateLangs, setTranslateLangs] = useState<string[]>(readTranslateLangs); // ticked for `pick`
   const [view, setView] = useState<View>('transcript'); // each result has its own screen over the transcript
   const [audio, setAudio] = useState<ExportedAudio | null>(null);
@@ -372,22 +368,12 @@ export default function App() {
       failWith(error);
       return;
     }
-    let content: string;
-    try {
-      // fatal: a cp1251 .srt would otherwise open as mojibake, with nothing to say why.
-      content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
+    const run = documentRun(bytes, kind);
+    if (run === null) {
       toast.error(s.error.notUtf8);
       return;
     }
-    // Subtitles of several files, as a run without «merge» saves them, come back apart at their rules.
-    const cueParts = kind === 'subtitles' ? splitParts(content).map(fromSubtitles) : [];
-    const run = assembleRun(
-      cueParts.map((segments) => ({ text: segments.map((cue) => cue.text).join(' '), segments, duration: 0 })),
-      false,
-    );
-    const text = kind === 'subtitles' ? run.text : content.trim();
-    if (text === '') {
+    if (run.text === '') {
       toast.error(kind === 'subtitles' ? s.error.noCues : s.error.emptyText);
       return;
     }
@@ -395,10 +381,10 @@ export default function App() {
     setFiles([doc]);
     setFresh(false);
     clearResults();
-    setTranscript(text);
+    setTranscript(run.text);
     setRan(true);
     setSegments(run.segments);
-    setSubtitles(kind === 'subtitles' ? run.srt : '');
+    setSubtitles(run.srt);
     if (kind === 'subtitles') {
       setView('subtitles');
       setUnknownLang(true);

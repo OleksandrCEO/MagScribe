@@ -28,8 +28,29 @@ import {
   type SettingsAnswer,
   type Theme,
 } from './ipc';
-import { parseCli, renderOutput, USAGE, type CliJob } from './cli';
-import { cancelFfmpeg, discardExport, discardStaleExports, exportAudio, extractAudio, ffmpegBinary, isExport } from './audio';
+import {
+  checkJob,
+  isCliResult,
+  outputFiles,
+  parseCli,
+  plannedNames,
+  renderOutput,
+  stemOf,
+  USAGE,
+  type CliJob,
+  type CliResult,
+} from './cli';
+import {
+  cancelFfmpeg,
+  discardExport,
+  discardStaleTemp,
+  EXPORT_PREFIX,
+  exportAudio,
+  extractAudio,
+  ffmpegBinary,
+  isExport,
+  makeTemp,
+} from './audio';
 import { pickUiLang, setUiLang, t, UI_LANGS, type UiLang } from './i18n';
 import { API_CHUNK_S, LOCAL_CHUNK_S, MAX_BROWSER_DECODE, SAMPLE_RATE } from './pcm';
 import { AI_TASKS, MAX_PROMPT } from './prompts';
@@ -59,8 +80,8 @@ import {
   type FileKind,
 } from './formats';
 import { handleSquirrel } from './squirrel';
-import { isSegment } from './subtitles';
-import { messageOf } from './lib/utils';
+import { LANG_KEY, parseSettings } from './storage';
+import { messageOf, percentLines } from './lib/utils';
 
 // The window is served on a standard, secure scheme of its own rather than file://, so it has a real origin:
 // localStorage (theme, language, model, prompts) is keyed by it, and a dev run shares it with the installed app
@@ -78,6 +99,25 @@ protocol.registerSchemesAsPrivileged([
 
 // Installing, updating or removing on Windows: shortcuts and the `magscribe` command, then quit (see squirrel.ts).
 const squirrel = handleSquirrel();
+
+// The command line, read before `ready` because a run needs a Chromium profile of its own. In dev, argv[1] is the
+// app's own folder.
+const cli = squirrel ? null : parseCli(process.argv.slice(process.defaultApp ? 2 : 1));
+const CLI_PREFIX = 'magscribe-cli-';
+// A command-line run is a process of its own, next to the window and to any other run. Chromium keeps the window's
+// localStorage and caches locked, so a run keeps its own profile in a temporary folder, removed on the way out; the
+// person's settings reach it through settings.json (see storage.ts). The models, engines.json and the keys stay in
+// userData, which any number of processes can read. The profile starts with the window's Local State: on Windows it
+// holds the key safeStorage encrypts the API keys with, and a fresh one would make a key of its own.
+const cliSession = typeof cli === 'object' && cli !== null ? makeTemp(CLI_PREFIX) : null;
+if (cliSession !== null) {
+  try {
+    fs.copyFileSync(path.join(app.getPath('userData'), 'Local State'), path.join(cliSession, 'Local State'));
+  } catch {
+    // no window has run yet, so no key was made and nothing is encrypted with one
+  }
+  app.setPath('sessionData', cliSession);
+}
 
 // Before anything looks a program up: from Finder or the Dock a macOS app gets launchd's bare PATH.
 if (process.platform === 'darwin') process.env.PATH = loginShellPath() ?? process.env.PATH;
@@ -263,13 +303,75 @@ const exitWith = (code: number, stream: NodeJS.WriteStream, text: string): void 
   stream.write(text, () => app.exit(code));
 };
 
-// Set while a command-line run is in flight; a second launch is turned away through it.
-let cliFail: ((message: string) => void) | null = null;
+const settingsFile = (): string => path.join(app.getPath('userData'), 'settings.json');
+
+/** The window's settings as it last handed them over, for a command-line run; none yet is an empty set. */
+const readSettingsFile = (): Record<string, string> => {
+  try {
+    return parseSettings(JSON.parse(fs.readFileSync(settingsFile(), 'utf-8'))) ?? {};
+  } catch {
+    return {};
+  }
+};
+
+// The window's settings after every change, for the command line (see storage.ts). Only the window's own say
+// counts, and a rename puts the whole file in place at once, so a run never reads half of one.
+ipcMain.on('settings:mirror', (event, raw: unknown) => {
+  if (mainWindow === null || event.sender !== mainWindow.webContents) return;
+  const settings = parseSettings(raw);
+  if (settings === null) return;
+  const next = `${settingsFile()}.${process.pid}`;
+  try {
+    fs.writeFileSync(next, JSON.stringify(settings));
+    fs.renameSync(next, settingsFile());
+  } catch {
+    // the command line then runs on the settings handed over before; not worth an error in the window
+  }
+});
+
+const toStderr = (line: string): void => void process.stderr.write(`${line}\n`);
+
+/** One result file into the job's folder, never over an existing one: whether it was written. */
+const writeOut = (target: string, write: (target: string) => void): boolean => {
+  try {
+    write(target);
+    toStderr(t().cli.written(target));
+    return true;
+  } catch (error) {
+    toStderr((error as NodeJS.ErrnoException).code === 'EEXIST' ? t().cli.exists(target) : messageOf(error));
+    return false;
+  }
+};
 
 /**
- * Runs one `--transcribe` job in a hidden window (see headless.ts) and exits: 0 with the result on stdout, or 1
- * with the reason on stderr. The window is where the settings are (localStorage) and where the piece loop runs,
- * the same one a click starts.
+ * The results into the job's folder, then the audio tracks, one at a time: an export lives only until the next one.
+ * True when everything asked for was written.
+ */
+const writeResults = async (job: CliJob & { out: string }, result: CliResult): Promise<boolean> => {
+  let ok = true;
+  for (const { name, text } of outputFiles(job, result)) {
+    ok = writeOut(path.join(job.out, name), (target) => fs.writeFileSync(target, text, { flag: 'wx' })) && ok;
+  }
+  if (!job.exportAudio) return ok;
+  for (const file of job.files) {
+    try {
+      const track = await exportAudio(file, percentLines(t().cli.exporting, toStderr));
+      const copy = (target: string): void => fs.copyFileSync(track.path, target, fs.constants.COPYFILE_EXCL);
+      ok = writeOut(path.join(job.out, `${stemOf(file)}.ogg`), copy) && ok;
+    } catch (error) {
+      toStderr(messageOf(error));
+      ok = false;
+    } finally {
+      discardExport();
+    }
+  }
+  return ok;
+};
+
+/**
+ * Runs one command-line job in a hidden window (see headless.ts) and exits: 0 with the result on stdout or in the
+ * job's folder, 1 with the reason on stderr — also when some of it failed, a language of the translation, say, and
+ * the rest was written. The window runs what a click runs, on a copy of the window's settings.
  */
 const runHeadless = (job: CliJob): void => {
   let window: BrowserWindow | null = null;
@@ -279,10 +381,14 @@ const runHeadless = (job: CliJob): void => {
     if (finished) return;
     finished = true;
     cleanup(); // app.exit skips will-quit
+    try {
+      if (cliSession !== null) fs.rmSync(cliSession, { recursive: true, force: true });
+    } catch {
+      // Windows keeps the profile's files open until the process is gone: the next start's sweep takes it
+    }
     exitWith(code, stream, text);
   };
   const fail = (message: string): void => finish(1, process.stderr, `${message}\n`);
-  cliFail = fail;
 
   // Only the hidden window may talk on these; the channels exist in this mode alone.
   const ours = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
@@ -290,25 +396,65 @@ const runHeadless = (job: CliJob): void => {
 
   ipcMain.handle('cli:job', (event) => {
     if (!ours(event)) throw new Error('cli:job: not the command line window');
-    return { file: job.file, language: job.language };
+    return { ...job, settings: readSettingsFile() };
   });
   ipcMain.on('cli:log', (event, line: unknown) => {
-    if (ours(event) && !finished) process.stderr.write(`${String(line)}\n`);
+    if (ours(event) && !finished) toStderr(String(line));
   });
   ipcMain.on('cli:fail', (event, message: unknown) => {
     if (ours(event)) fail(String(message));
   });
-  ipcMain.on('cli:done', (event, text: unknown, segments: unknown) => {
+  ipcMain.on('cli:done', (event, result: unknown) => {
     if (!ours(event)) return;
-    if (typeof text !== 'string' || !Array.isArray(segments) || !segments.every(isSegment)) {
-      return fail('cli:done: malformed result');
-    }
-    finish(0, process.stdout, renderOutput(job.format, text, segments));
+    if (!isCliResult(result)) return fail('cli:done: malformed result');
+    const complete = Object.keys(result.failed ?? {}).length === 0;
+    if (job.out === null) return finish(complete ? 0 : 1, process.stdout, renderOutput(job.format, result));
+    const out = job.out;
+    void writeResults({ ...job, out }, result).then(
+      (ok) => finish(ok && complete ? 0 : 1, process.stderr, ''),
+      (error: unknown) => fail(messageOf(error)),
+    );
   });
 
   setWorking(true); // the same sleep guard a run in the window gets
   window = openBundle({ show: false, webPreferences: { backgroundThrottling: false } }, '#cli');
   window.webContents.on('render-process-gone', (_event, details) => fail(`renderer gone: ${details.reason}`));
+};
+
+/**
+ * A command-line job, checked before anything runs: every file is there and of a kind the job can take, and none
+ * of the results it will write is in its folder already — an hour of transcription should not end in a refusal.
+ */
+const startCli = (parsed: CliJob): void => {
+  const saved = readSettingsFile()[LANG_KEY];
+  setUiLang(UI_LANGS.find((lang) => lang === saved) ?? pickUiLang(app.getLocale())); // the window's language
+  const job: CliJob = {
+    ...parsed,
+    files: parsed.files.map((file) => path.resolve(file)),
+    out: parsed.out === null ? null : path.resolve(parsed.out),
+  };
+  for (const file of job.files) {
+    try {
+      if (!fs.statSync(file).isFile()) throw new Error();
+    } catch {
+      return exitWith(2, process.stderr, `${t().cli.notAFile(file)}\n`);
+    }
+  }
+  const wrong = checkJob(job);
+  if (wrong !== null) return exitWith(2, process.stderr, `${wrong}\n${USAGE}`);
+  if (job.exportAudio && ffmpegBinary() === null) return exitWith(1, process.stderr, `${t().error.ffmpegMissing}\n`);
+  if (job.out !== null) {
+    try {
+      fs.mkdirSync(job.out, { recursive: true });
+    } catch (error) {
+      return exitWith(1, process.stderr, `${messageOf(error)}\n`);
+    }
+    const out = job.out;
+    const taken = plannedNames(job).map((name) => path.join(out, name)).find((target) => fs.existsSync(target));
+    if (taken !== undefined) return exitWith(2, process.stderr, `${t().cli.exists(taken)}\n`);
+  }
+  app.dock?.hide(); // a command-line run is not an app the Dock should bounce for
+  runHeadless(job);
 };
 
 const rendererRoot = (): string => path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`);
@@ -730,15 +876,13 @@ app.on('ready', () => {
   // re-asserts the saved choice a moment later, but by then the window must not have flashed white.
   nativeTheme.themeSource = 'dark';
 
-  const cli = parseCli(process.argv.slice(1));
   if (cli === 'help') return exitWith(0, process.stdout, USAGE);
   if (typeof cli === 'string') return exitWith(2, process.stderr, `${cli}\n${USAGE}`);
 
-  // One process per profile: the window and the command line share the model cache and the settings. The
-  // `cli` flag tells the instance that holds the lock who knocked — see `second-instance` below.
-  if (!app.requestSingleInstanceLock({ cli: cli !== null })) {
-    if (cli === null) app.quit();
-    else exitWith(1, process.stderr, `${t().cli.busy}\n`);
+  // One window: a second start brings the first to the front (`second-instance` below). The command line takes no
+  // lock and runs as many times at once as it is asked to.
+  if (cli === null && !app.requestSingleInstanceLock()) {
+    app.quit();
     return;
   }
 
@@ -747,28 +891,14 @@ app.on('ready', () => {
   // needs none of them.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
-  discardStaleExports();
+  discardStaleTemp(EXPORT_PREFIX);
+  discardStaleTemp(CLI_PREFIX);
   if (cli === null) return createWindow();
-
-  const file = path.resolve(cli.file);
-  try {
-    if (!fs.statSync(file).isFile()) throw new Error();
-  } catch {
-    return exitWith(2, process.stderr, `${t().cli.notAFile(file)}\n`);
-  }
-  if (kindOf(file) !== 'media') return exitWith(2, process.stderr, `${t().cli.notMedia(file)}\n`);
-  app.dock?.hide(); // a command-line run is not an app the Dock should bounce for
-  runHeadless({ ...cli, file });
+  startCli(cli);
 });
 
-// A second launch: a window comes to the front, and a window started during a command-line run hears why it
-// did not open. A command line that knocks on a running window is turned away on its own side and needs nothing.
-app.on('second-instance', (_event, _argv, _cwd, data) => {
-  if ((data as { cli?: unknown } | null)?.cli === true) return;
-  if (cliFail !== null) {
-    void dialog.showMessageBox({ type: 'info', message: t().cli.guiBlocked });
-    return;
-  }
+// A second window start: the first one comes to the front.
+app.on('second-instance', () => {
   if (mainWindow?.isMinimized()) mainWindow.restore();
   mainWindow?.focus();
 });

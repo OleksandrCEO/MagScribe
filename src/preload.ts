@@ -1,12 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { AiSettings, AiSettingsUpdate, ApiRole } from './api';
-import type { CliJob } from './cli';
+import type { CliJob, CliResult } from './cli';
 import type { UiLang } from './i18n';
 import type { Decoded, ExportedAudio, LocalInfo, SelectedFile, SettingsAnswer, Theme, Transcription } from './ipc';
 import type { LinkId } from './links';
 import type { ModelId } from './models';
 import type { AiTask } from './prompts';
-import type { Segment } from './subtitles';
 
 // Every `on*` below hands back its own remover: production mounts once, but HMR in dev would otherwise
 // stack a second listener on every reload and the window would process each message twice.
@@ -85,14 +84,16 @@ const api = {
   // The window owns the interface language; main needs it for the open dialog and for its own error messages.
   setLang: (lang: UiLang): void => ipcRenderer.send('lang:set', lang),
   notify: (title: string, body: string): void => ipcRenderer.send('notify', title, body),
+  // Every setting the window holds, after each change: main keeps them for the command line (see storage.ts).
+  mirrorSettings: (settings: Record<string, string>): void => ipcRenderer.send('settings:mirror', settings),
   // Main asks before closing a window that is still working; the window answers with its own dialog.
   onCloseAsk: (listener: () => void): (() => void) => subscribe('close:ask', () => listener()),
   answerClose: (quit: boolean): void => ipcRenderer.send('close:answer', quit),
-  // The command line's hidden window (see headless.ts): what to transcribe, the lines for stderr, the answer.
-  // Main registers these only in CLI mode, so the ordinary window gets nothing out of calling them.
-  cliJob: (): Promise<Pick<CliJob, 'file' | 'language'>> => ipcRenderer.invoke('cli:job'),
+  // The command line's hidden window (see headless.ts): the job with the window's settings, the lines for stderr,
+  // the answer. Main registers these only in CLI mode, so the ordinary window gets nothing out of calling them.
+  cliJob: (): Promise<CliJob & { settings: Record<string, string> }> => ipcRenderer.invoke('cli:job'),
   cliLog: (line: string): void => ipcRenderer.send('cli:log', line),
-  cliDone: (text: string, segments: Segment[]): void => ipcRenderer.send('cli:done', text, segments),
+  cliDone: (result: CliResult): void => ipcRenderer.send('cli:done', result),
   cliFail: (message: string): void => ipcRenderer.send('cli:fail', message),
 };
 
