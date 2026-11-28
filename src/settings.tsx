@@ -24,7 +24,8 @@ import {
   type SpeechEngine,
 } from '@/api';
 import { formatSize, LANG_NAMES, UI_LANGS, type Strings, type UiLang } from '@/i18n';
-import { modelBytes, MODEL_IDS, MODELS, type Device, type ModelId, type ModelState } from '@/models';
+import { MODEL_IDS, MODELS, type ModelId, type ModelState } from '@/models';
+import type { LinkId } from '@/links';
 import { DEFAULT_PROMPTS, PROMPT_FIELDS, type Prompts } from '@/prompts';
 import { DEEPGRAM, LOCAL, SUMMARY_PROVIDERS, type Provider } from '@/providers';
 import { cn } from 'cn';
@@ -149,8 +150,6 @@ type PickerProps = {
   value: ModelId;
   states: Record<ModelId, ModelState>;
   recommended: ModelId;
-  device: Device; // webgpu or wasm: together with fp16 it decides which download size is the real one here
-  fp16: boolean;
   busy: boolean; // a run is going on, so this is no moment to delete or swap the model
   // The question picks a row and downloads on its own button; the settings window switches on the click, and a
   // model that is not on disk starts downloading — which the row says on hover, so the click is not a surprise.
@@ -160,9 +159,9 @@ type PickerProps = {
   download?: { percent: number; onCancel: () => void } | null;
 };
 
-/** The two models, with what each would cost here. Used by the settings window and by the first-run question. */
+/** The models, with what each would cost to download. Used by the settings window and by the first-run question. */
 export function ModelPicker(props: PickerProps) {
-  const { s, value, states, recommended, device, fp16, busy, onChange, onDelete, download } = props;
+  const { s, value, states, recommended, busy, onChange, onDelete, download } = props;
   return (
     <div className="flex flex-col gap-1.5">
       {MODEL_IDS.map((id) => {
@@ -203,7 +202,7 @@ export function ModelPicker(props: PickerProps) {
                   </span>
                 </span>
                 <span className="text-[11.5px] text-muted-foreground">
-                  {s.model[id]} · ≈ {formatSize(modelBytes(id, device, fp16), s)}
+                  {s.model[id]} · {formatSize(MODELS[id].bytes, s)}
                 </span>
               </span>
               {hint && (
@@ -779,10 +778,8 @@ type SettingsProps = {
   lang: UiLang;
   onLang: (lang: UiLang) => void;
   model: ModelId;
-  states: Record<ModelId, ModelState>; // what the cache holds for each
+  states: Record<ModelId, ModelState>; // what is on disk for each
   recommended: ModelId;
-  device: Device;
-  fp16: boolean;
   busy: boolean; // any run, the model's or the API's
   onModel: (id: ModelId) => void;
   onDeleteModel: (id: ModelId) => void;
@@ -800,8 +797,6 @@ export function SettingsDialog({
   model,
   states,
   recommended,
-  device,
-  fp16,
   busy,
   onModel,
   onDeleteModel,
@@ -833,8 +828,6 @@ export function SettingsDialog({
               value={model}
               states={states}
               recommended={recommended}
-              device={device}
-              fp16={fp16}
               busy={busy}
               onChange={onModel}
               onDelete={onDeleteModel}
@@ -949,6 +942,26 @@ export function ConfirmDialog({
 }
 
 /** `engine` is the adapter line the status bar shows, or null while the model is still loading. */
+/** What the About window credits, in that order; the names are links (links.ts), the roles are translated. */
+const CREDITS = [
+  { id: 'transcribeCpp', name: 'transcribe.cpp', licence: 'MIT' },
+  { id: 'whisper', name: 'Whisper', licence: 'MIT' },
+  { id: 'parakeet', name: 'Parakeet Ultra', licence: 'CC-BY-4.0' },
+  { id: 'ffmpeg', name: 'ffmpeg', licence: null }, // the system's own copy: nothing of it ships with the app
+  { id: 'electron', name: 'Electron', licence: 'MIT' },
+] as const satisfies readonly { id: LinkId & keyof Strings['about']['roles']; name: string; licence: string | null }[];
+
+/** A page opened in the browser; the address stays in main. */
+const ExternalLink = ({ id, children }: { id: LinkId; children: ReactNode }) => (
+  <button
+    type="button"
+    className="font-medium text-foreground underline-offset-4 hover:underline"
+    onClick={() => window.api.openLink(id)}
+  >
+    {children}
+  </button>
+);
+
 export function AboutDialog({
   open,
   s,
@@ -958,14 +971,44 @@ export function AboutDialog({
 }: {
   open: boolean;
   s: Strings;
-  model: string; // the name of the model this window works with
-  engine: string | null;
+  model: string; // the name of the model this window works with, or the API
+  engine: string | null; // what it runs on: the device, or the API's host and model
   onClose: () => void;
 }) {
+  const { about } = s;
   return (
     <Modal open={open} title={s.ui.about} close={s.ui.close} onClose={onClose}>
-      <div className="flex flex-col gap-3 text-[13px] leading-[1.6] text-muted-foreground">
-        {paragraphs(s.about(__APP_VERSION__, model, engine))}
+      <div className="flex flex-col gap-6 text-[13px] leading-[1.6] text-muted-foreground">
+        <div className="flex flex-col gap-1">
+          <p className="text-foreground">{about.tagline}</p>
+          <p className="text-xs">{about.version(__APP_VERSION__)}</p>
+        </div>
+
+        <section className="flex flex-col gap-1">
+          <h3 className="text-xs">{about.now}</h3>
+          <p className="text-foreground">
+            {model}
+            {engine && <span className="text-muted-foreground"> · {engine}</span>}
+          </p>
+        </section>
+
+        <section className="flex flex-col gap-1.5">
+          <h3 className="text-xs">{about.credits}</h3>
+          <ul className="flex flex-col gap-1">
+            {CREDITS.map(({ id, name, licence }) => (
+              <li key={id}>
+                <ExternalLink id={id}>{name}</ExternalLink> — {about.roles[id]}
+                {licence && ` · ${licence}`}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <div className="flex flex-wrap gap-x-5 gap-y-1 border-t pt-4 text-xs">
+          <ExternalLink id="repo">{about.repo}</ExternalLink>
+          <ExternalLink id="thirdParty">{about.thirdParty}</ExternalLink>
+          <ExternalLink id="license">{about.license}</ExternalLink>
+        </div>
       </div>
     </Modal>
   );

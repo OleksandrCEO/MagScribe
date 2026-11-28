@@ -76,7 +76,6 @@ const uk = {
   job: {
     audioFile: 'Готую аудіофайл',
     readingAudio: 'Читаю звук із файлу',
-    merging: 'Збираю текст і таймкоди',
     transcribing: 'Транскрибація',
     summary: 'Готую конспект',
     chapters: 'Готую таймкоди',
@@ -161,27 +160,27 @@ const uk = {
     done: 'Готово',
   },
 
-  // The one thing the app downloads by itself, so it is asked for out loud — and only when the weights are not
-  // in the cache already, because loading a cached model downloads nothing.
+  // The one thing the app downloads by itself, so it is asked for out loud — and only when the model is not on
+  // disk already, because loading one that is downloads nothing.
   modelDialog: {
     title: 'Завантажити модель?',
     cancel: 'Не зараз',
     confirm: (size: string): string => `Завантажити ${size}`,
     body: (name: string, gpu: boolean): string[] => [
-      'Для розпізнавання потрібна модель. Вона завантажується один раз із huggingface.co і лишається в кеші ' +
+      'Для розпізнавання потрібна модель. Вона завантажується один раз із huggingface.co і лишається в теці ' +
         'застосунку — змінити чи видалити її можна в налаштуваннях.',
       gpu
-        ? `Рекомендована *${name}*: тут є відеокарта, яка її потягне.`
-        : `Рекомендована *${name}* — так, на процесорі вона повільна. Менша модель швидша, але помітно ` +
-          'гірше розпізнає українську й технічні слова, і виправити це у вікні вже не вийде.',
+        ? `Рекомендована *${name}*: на відеокарті вона найшвидша.`
+        : `Рекомендована *${name}*: без відеокарти вона в кілька разів швидша за Whisper. Англійські терміни ` +
+          'посеред української Whisper розпізнає краще. Розпізнавати можна й через API — це в налаштуваннях.',
     ],
   },
 
   /** The models themselves: what each is for, and what the row says about it. */
   model: {
-    small: 'швидша, помітно гірша — особливо українською',
-    turbo: 'точна; без відеокарти повільна',
-    large: 'найточніша, повільніша за turbo',
+    parakeet: 'швидка й без відеокарти; англійські терміни розпізнає гірше',
+    turbo: 'найшвидша на відеокарті; без неї повільна',
+    large: 'найточніша з Whisper, повільніша за turbo',
     recommended: 'рекомендована',
     downloaded: 'завантажена',
     downloading: 'завантажується',
@@ -246,13 +245,24 @@ const uk = {
   },
 
   /** `version` is the build, `model` the one in use, `engine` the adapter line (null while it is loading). */
-  about: (version: string, model: string, engine: string | null): string[] => [
-    `*MagScribe ${version}* — транскрибація відео й аудіо: текст, субтитри .srt і таймкоди розділів.`,
-    `Модель розпізнавання: ${model}${engine ? ` *(${engine})*` : ''}.`,
-    'Моделі — *openai/whisper* (MIT) у ONNX-конверсії onnx-community: small, large-v3-turbo і large-v3; ' +
-      'звук читає системний `ffmpeg`. Умови сторонніх компонентів — у файлі ' +
-      '*THIRD-PARTY-LICENSES.md* поруч із застосунком. Сам MagScribe — під MIT.',
-  ],
+  // The About window: what the app is, what it transcribes with right now, what it is made of, and where to read
+  // more. The names in `credits` are links and stay untranslated; these are the words next to them.
+  about: {
+    tagline: 'Транскрибація відео й аудіо: текст, субтитри .srt і таймкоди розділів.',
+    version: (version: string): string => `Версія ${version}`,
+    now: 'Розпізнає зараз',
+    credits: 'Складові',
+    roles: {
+      transcribeCpp: 'рушій розпізнавання',
+      whisper: 'моделі large-v3 і large-v3-turbo від OpenAI',
+      parakeet: 'модель від Moondream на основі NVIDIA Parakeet',
+      ffmpeg: 'читає звук; береться із системи',
+      electron: 'оболонка застосунку',
+    },
+    repo: 'Сторінка на GitHub',
+    thirdParty: 'Ліцензії складових',
+    license: 'Ліцензія MagScribe (MIT)',
+  },
 
   /** Names in the system's own open dialog. */
   filter: { video: 'Відео', audio: 'Аудіо', all: 'Усі файли' },
@@ -286,14 +296,10 @@ const uk = {
     noTimestamps: (model: string): string =>
       `Модель ${model} повернула текст без таймкодів, а без них не буде ні субтитрів, ні розділів. Обери модель, `
       + 'що вміє verbose_json (наприклад, whisper-1), або Deepgram.',
-    adapterNull: 'requestAdapter() повернув null',
-    unknownAdapter: 'невідомий адаптер',
-    softwareAdapter: (label: string): string => `програмний адаптер «${label}» замість відеокарти`,
     modelNotLoaded: 'Модель ще не завантажена',
-    workerFailed: 'Воркер не запустився',
-    gpuGone: (reason: string, code: number): string => `GPU-процес завершився (${reason}, код ${code})`,
-    restartApp: (message: string): string => `${message}. Перезапусти застосунок.`,
-    fallback: (from: string, reason: string): string => `${from} недоступний: ${reason}`,
+    modelDownload: (status: number): string => `Модель не завантажилась: huggingface.co відповів ${status}`,
+    modelCorrupt: 'Завантажений файл моделі пошкоджений. Його видалено — спробуй ще раз.',
+    modelCancelled: 'Завантаження моделі скасовано',
   },
 
   // The command line (see cli.ts). Progress and errors go to stderr; stdout carries nothing but the result.
@@ -307,7 +313,6 @@ const uk = {
     engine: (adapter: string): string => `Рушій: ${adapter}`,
     reading: (percent: number): string => `Читаю звук: ${percent}%`,
     transcribing: (percent: number): string => `Розпізнаю: ${percent}%`,
-    merging: 'Зшиваю фрагменти…',
   },
 
   /** The macOS app menu; elsewhere the app has no menu bar. */
@@ -364,7 +369,6 @@ const en: typeof uk = {
   job: {
     audioFile: 'Preparing the audio file',
     readingAudio: 'Reading the sound out of the file',
-    merging: 'Putting the text and the timecodes together',
     transcribing: 'Transcription',
     summary: 'Writing the summary',
     chapters: 'Writing the chapters',
@@ -452,19 +456,20 @@ const en: typeof uk = {
     cancel: 'Not now',
     confirm: (size: string): string => `Download ${size}`,
     body: (name: string, gpu: boolean): string[] => [
-      'Transcription needs a model. It is downloaded once from huggingface.co and stays in the app cache — ' +
+      'Transcription needs a model. It is downloaded once from huggingface.co and stays in the app folder — ' +
         'the settings window changes it or deletes it again.',
       gpu
-        ? `The recommended one is *${name}*: there is a graphics card here to carry it.`
-        : `The recommended one is *${name}* — slow on a processor, yes. The smaller model is faster, but it ` +
-          'mishears Ukrainian and technical words badly enough that the text cannot be repaired afterwards.',
+        ? `The recommended one is *${name}*: on a graphics card it is the fastest.`
+        : `The recommended one is *${name}*: without a graphics card it is several times faster than Whisper. ` +
+          'Whisper hears English terms inside Ukrainian speech better. Transcription can also go to an API — ' +
+          'that is in the settings.',
     ],
   },
 
   model: {
-    small: 'faster, noticeably worse — especially in Ukrainian',
-    turbo: 'accurate; slow without a graphics card',
-    large: 'most accurate, slower than turbo',
+    parakeet: 'fast without a graphics card too; weaker on English terms',
+    turbo: 'the fastest on a graphics card; slow without one',
+    large: 'the most accurate Whisper, slower than turbo',
     recommended: 'recommended',
     downloaded: 'downloaded',
     downloading: 'downloading',
@@ -525,13 +530,22 @@ const en: typeof uk = {
     prompt: { summary: 'Summary — the “Process” button', chapters: 'Chapters — for building the sections' },
   },
 
-  about: (version: string, model: string, engine: string | null): string[] => [
-    `*MagScribe ${version}* — transcription of video and audio: text, .srt subtitles and chapter timecodes.`,
-    `Speech model: ${model}${engine ? ` *(${engine})*` : ''}.`,
-    'The models are *openai/whisper* (MIT) in the ONNX conversion by onnx-community: small, large-v3-turbo and ' +
-      'large-v3; the sound is read by the system `ffmpeg`. The terms of the ' +
-      'third-party components are in *THIRD-PARTY-LICENSES.md* next to the app. MagScribe itself is under MIT.',
-  ],
+  about: {
+    tagline: 'Transcription of video and audio: text, .srt subtitles and chapter timecodes.',
+    version: (version: string): string => `Version ${version}`,
+    now: 'Transcribes with',
+    credits: 'Made with',
+    roles: {
+      transcribeCpp: 'the transcription engine',
+      whisper: 'the large-v3 and large-v3-turbo models by OpenAI',
+      parakeet: 'the model by Moondream, built on NVIDIA Parakeet',
+      ffmpeg: 'reads the sound; taken from the system',
+      electron: 'the application shell',
+    },
+    repo: 'Page on GitHub',
+    thirdParty: 'Third-party licences',
+    license: 'MagScribe licence (MIT)',
+  },
 
   filter: { video: 'Video', audio: 'Audio', all: 'All files' },
 
@@ -564,14 +578,10 @@ const en: typeof uk = {
     noTimestamps: (model: string): string =>
       `The model ${model} returned text without timestamps, and without them there are no subtitles and no `
       + 'chapters. Pick a model that does verbose_json (such as whisper-1), or Deepgram.',
-    adapterNull: 'requestAdapter() returned null',
-    unknownAdapter: 'unknown adapter',
-    softwareAdapter: (label: string): string => `software adapter “${label}” instead of a graphics card`,
     modelNotLoaded: 'The model is not loaded yet',
-    workerFailed: 'The worker did not start',
-    gpuGone: (reason: string, code: number): string => `The GPU process exited (${reason}, code ${code})`,
-    restartApp: (message: string): string => `${message}. Restart the app.`,
-    fallback: (from: string, reason: string): string => `${from} is unavailable: ${reason}`,
+    modelDownload: (status: number): string => `The model did not download: huggingface.co answered ${status}`,
+    modelCorrupt: 'The downloaded model file is damaged. It was deleted — try again.',
+    modelCancelled: 'The model download was cancelled',
   },
 
   cli: {
@@ -584,7 +594,6 @@ const en: typeof uk = {
     engine: (adapter: string): string => `Engine: ${adapter}`,
     reading: (percent: number): string => `Reading audio: ${percent}%`,
     transcribing: (percent: number): string => `Transcribing: ${percent}%`,
-    merging: 'Stitching the chunks…',
   },
 
   menu: {

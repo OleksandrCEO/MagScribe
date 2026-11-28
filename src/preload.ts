@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { AiSettings, AiSettingsUpdate, ApiRole } from './api';
 import type { CliJob } from './cli';
 import type { UiLang } from './i18n';
+import type { LinkId } from './links';
+import type { ModelId, ModelState } from './models';
 import type { Segment } from './subtitles';
 
 export type SelectedFile = { path: string; name: string; size: number };
@@ -22,8 +24,8 @@ const api = {
   selectFile: (): Promise<SelectedFile | null> => ipcRenderer.invoke('file:select'),
   // Modern Electron strips File.path; this is the only way to learn where a dropped file lives.
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
-  // Transcription itself runs in a renderer worker; main only turns media into samples it can chew on.
-  // `from` lets a stopped run resume: ffmpeg seeks there and decodes only what is left.
+  // Media into samples for either engine. `from` lets a stopped run resume: ffmpeg seeks there and decodes only
+  // what is left.
   extractAudio: (filePath: string, from?: number): Promise<Float32Array> =>
     ipcRenderer.invoke('audio:extract', filePath, from),
   exportAudio: (filePath: string): Promise<ExportedAudio> => ipcRenderer.invoke('audio:export', filePath),
@@ -34,8 +36,8 @@ const api = {
   // Asked once on startup: without a system ffmpeg neither conversion can run, and the window says so instead
   // of failing on the first click. The app ships no binary of its own — see audio.ts for why.
   hasFfmpeg: (): Promise<boolean> => ipcRenderer.invoke('ffmpeg:present'),
-  // Opens ffmpeg's download page. The URL lives in main and takes no argument from here.
-  openFfmpegDownload: (): void => ipcRenderer.send('ffmpeg:download'),
+  // Opens one of the pages in links.ts in the browser, by its key; the address itself lives in main.
+  openLink: (id: LinkId): void => ipcRenderer.send('link:open', id),
   // The raw file, for the browser decoder that stands in for a missing ffmpeg. Rejects on a file too big to
   // hold in memory, which is what that decoder would do with it.
   readBytes: (filePath: string): Promise<Uint8Array> => ipcRenderer.invoke('file:bytes', filePath),
@@ -51,6 +53,19 @@ const api = {
   // One piece of at most API_CHUNK_S seconds to the transcription API; stopped by cancelAi.
   transcribeChunk: (samples: Float32Array, language: string | null): Promise<{ text: string; segments: Segment[] }> =>
     ipcRenderer.invoke('speech:run', samples, language),
+  // The local engine (local.ts): what is on disk and the graphics card, if any; the model downloaded when it is
+  // not on disk and loaded, resolving with what it runs on; a stop for that, an unload, a delete; its download
+  // percentage; one piece through it, and a stop for that piece.
+  localInfo: (): Promise<{ states: Record<ModelId, ModelState>; gpu: boolean }> =>
+    ipcRenderer.invoke('local:info'),
+  prepareLocal: (id: ModelId): Promise<string> => ipcRenderer.invoke('local:prepare', id),
+  unloadLocal: (): void => ipcRenderer.send('local:unload'),
+  deleteLocal: (id: ModelId): Promise<void> => ipcRenderer.invoke('local:delete', id),
+  onLocalProgress: (listener: (percent: number) => void): (() => void) =>
+    subscribe('local:progress', (_event, percent: unknown) => listener(Number(percent))),
+  transcribeLocal: (samples: Float32Array, language: string | null): Promise<{ text: string; segments: Segment[] }> =>
+    ipcRenderer.invoke('local:run', samples, language),
+  stopLocal: (): void => ipcRenderer.send('local:stop'),
   // The engine settings without the key; the key goes one way only, inside an update.
   getAiSettings: (): Promise<AiSettings> => ipcRenderer.invoke('ai:settings'),
   setAiSettings: (update: AiSettingsUpdate): Promise<{ settings: AiSettings } | { error: string }> =>
@@ -74,9 +89,6 @@ const api = {
   // Main asks before closing a window that is still working; the window answers with its own dialog.
   onCloseAsk: (listener: () => void): (() => void) => subscribe('close:ask', () => listener()),
   answerClose: (quit: boolean): void => ipcRenderer.send('close:answer', quit),
-  // Main reports a crashed GPU process here; the model is gone with it, so the UI must stop waiting.
-  onGpuGone: (listener: (message: string) => void): (() => void) =>
-    subscribe('gpu:gone', (_event, message: unknown) => listener(String(message))),
   // The command line's hidden window (see headless.ts): what to transcribe, the lines for stderr, the answer.
   // Main registers these only in CLI mode, so the ordinary window gets nothing out of calling them.
   cliJob: (): Promise<Pick<CliJob, 'file' | 'language'>> => ipcRenderer.invoke('cli:job'),

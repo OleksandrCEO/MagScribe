@@ -13,12 +13,13 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "sourceMap": true,
-    "baseUrl": ".",
     "outDir": "dist",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "jsx": "react-jsx",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    // TypeScript 6 includes no @types on its own: node for main, vite/client for the CSS import in renderer.tsx.
+    "types": ["node", "vite/client"],
     "paths": {
       "@/*": ["./src/*"]
     }

@@ -65,6 +65,11 @@ export const decodeInBrowser = async (bytes: Uint8Array): Promise<Float32Array> 
  * Groq take per file, and the same piece as Opus is ~2 MB.
  */
 export const API_CHUNK_S = 600;
+/**
+ * How long one piece for the local engine is. Nothing limits it but the progress bar: the window learns about a
+ * piece only once it is done, and on a processor two minutes of Whisper turbo take about a minute.
+ */
+export const LOCAL_CHUNK_S = 120;
 const SEARCH_S = 30; // how far back from the limit a cut looks for a pause
 const FRAME = SAMPLE_RATE / 10; // the pause is found in tenths of a second
 

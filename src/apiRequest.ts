@@ -30,11 +30,11 @@ export const postApi = async (role: ApiRole, path: string, body: string | FormDa
   const settings = aiSettings();
   const { baseUrl } = settings.apis[role];
   if (!baseUrl) throw new Error(t().error.apiIncomplete); // engines.json edited by hand, or half-written
-  const key = aiKey(role);
   // Deepgram takes the key as `Token`; everything OpenAI-compatible as `Bearer`.
   const scheme = role === 'speech' && settings.speech === 'deepgram' ? 'Token' : 'Bearer';
   const cancel = new AbortController();
-  request = cancel;
+  request = cancel; // before the key is read, so a stop in the meantime still aborts the request below
+  const key = await aiKey(role);
   const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(TIMEOUT_MS)]);
 
   try {

@@ -2,8 +2,8 @@
 
 Транскрибація відео й аудіо: текст, субтитри `.srt` і таймкоди розділів для YouTube.
 
-> **In English.** MagScribe is a desktop app that transcribes video and audio with Whisper large-v3-turbo
-> (WebGPU, wasm fallback). It produces plain text, SubRip subtitles and YouTube-style chapter timecodes. The
+> **In English.** MagScribe is a desktop app that transcribes video and audio locally with Whisper or Parakeet
+> through transcribe.cpp (Vulkan, Metal or the processor), or over an API. It produces plain text, SubRip subtitles and YouTube-style chapter timecodes. The
 > interface speaks Ukrainian and English — it opens in the language of the operating system, and the settings
 > window switches it. Linux x86_64; Windows x64 and macOS (Apple Silicon) builds are made but not yet tried on
 > a real machine.
@@ -37,39 +37,37 @@
   Без нього коротке відео чи аудіо (до 200 МБ) усе одно розшифрується — файл прочитає декодер самого браузера.
   Перевірено, що так читаються MP4, MOV, MKV, MP3, FLAC; AVI і WMV — ні. Збереження аудіодоріжки в OGG без
   ffmpeg не працює взагалі: кодувати Opus нічим.
-- **Відеокарта з Vulkan** — не обов'язково, але без неї модель піде на CPU (wasm) і прогін буде в рази довшим.
+- **Відеокарта з Vulkan** (Metal на Mac) — не обов'язково: без неї модель працює на процесорі, і тоді
+  рекомендована Parakeet Ultra.
+- **Windows:** [Microsoft Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe) 14.40 або
+  новіший — його вимагають бібліотеки transcribe.cpp.
 - **`claude` CLI** — лише для конспекту й таймкодів. Решта працює без нього.
-- від 250 МБ до 1,5 ГБ вільного місця під кеш моделі — залежно від того, яку вибрати.
+- від 0,7 до 1,6 ГБ вільного місця під модель — залежно від того, яку вибрати.
 
 ## Моделі
 
-Їх три, і при першому запуску застосунок питає, яку завантажити — мовчки не качає нічого:
+Їх три, і при першому запуску застосунок питає, яку завантажити — мовчки не качає нічого. Усі три запускає
+[transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT): на відеокарті через Vulkan (Metal на
+Mac), без неї — на процесорі.
 
 | Модель | Для чого | Розмір |
 |---|---|---|
-| [`onnx-community/whisper-large-v3-turbo`](https://huggingface.co/onnx-community/whisper-large-v3-turbo) | **рекомендована** — точна; без відеокарти повільна | ≈ 724 МБ (1,5 ГБ на карті з `shader-f16`) |
-| [`onnx-community/whisper-large-v3-ONNX`](https://huggingface.co/onnx-community/whisper-large-v3-ONNX) | найточніша, повільніша за turbo | ≈ 1,1 ГБ (1,9 ГБ на карті з `shader-f16`) |
-| [`onnx-community/whisper-small`](https://huggingface.co/onnx-community/whisper-small) | швидша, якщо точність не критична або машина не тягне велику | ≈ 237 МБ на процесорі, 286 МБ на карті (391 МБ з `shader-f16`) |
+| [Parakeet Ultra](https://huggingface.co/handy-computer/parakeet-ultra-gguf) | **рекомендована без відеокарти** — у кілька разів швидша за Whisper; англійські терміни посеред української розпізнає гірше | 706 МБ |
+| [Whisper large-v3-turbo](https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf) | **рекомендована з відеокартою** — на ній найшвидша; без неї повільна | 845 МБ |
+| [Whisper large-v3](https://huggingface.co/handy-computer/whisper-large-v3-gguf) | найточніша з Whisper, повільніша за turbo | 1,6 ГБ |
 
-Усі три — ONNX-конверсії MIT-ліцензованого [`openai/whisper`](https://huggingface.co/openai/whisper-large-v3-turbo).
-За замовчуванням пропонується turbo — і на відеокарті, і на процесорі: на українській мові small плутає
-терміни так, що текст уже не відредагуєш, не переслухавши запис. Поміняти модель або видалити завантажену
-можна в налаштуваннях; після вибору ваги беруться з кешу.
+Заміряно на 10 хвилинах української лекції: на RTX 4060 Ti turbo впоралась за 10 с, Parakeet — за 31 с; на
+процесорі (i7-7700K) — 308 с і 71 с. Whisper — модель OpenAI (MIT); Parakeet Ultra — Moondream на основі NVIDIA
+Parakeet-TDT v3 (CC-BY-4.0). Файли — GGUF Q8_0 від handy-computer, кожен прив'язаний до коміту й перевіряється за
+sha256 після завантаження. Поміняти модель або видалити завантажену можна в налаштуваннях; перерване
+завантаження продовжується з того місця, де зупинилося.
 
-Розмір залежить від машини, бо квантизація різна: turbo і large-v3 всюди йдуть у q4, small на процесорі — у int8 (менший
-файл і помітно кращий результат, ніж 4 біти), а на відеокарті — у q4, бо для int8 у WebGPU-бекенді немає ядер
-і прогін сповзає на CPU.
-
-Кеш лежить у `~/.config/magscribe/Service Worker/CacheStorage/` (на macOS тека `magscribe` — у
-`~/Library/Application Support/`, на Windows — у `%APPDATA%`). Кнопка «Видалити» в налаштуваннях прибирає
-звідти одну модель; усе разом зносить тека:
+Моделі лежать у `~/.config/magscribe/models/` (на macOS тека `magscribe` — у `~/Library/Application Support/`, на
+Windows — у `%APPDATA%`). Кнопка «Видалити» в налаштуваннях прибирає звідти одну модель; усе разом зносить тека:
 
 ```bash
-rm -rf ~/.config/magscribe/Service\ Worker/CacheStorage
+rm -rf ~/.config/magscribe/models
 ```
-
-Кеш партиціюється за origin, тому запакований застосунок і кожен dev-сервер тримають **власні** копії ваг. Якщо
-тека несподівано важить кілька гігабайт — це воно.
 
 ## Командний рядок
 
@@ -89,10 +87,10 @@ magscribe --transcribe video.mp4 --format srt > video.srt
 Результат іде в stdout, прогрес і помилки — у stderr. Код виходу: `0` — готово, `1` — розшифровка не вдалася,
 `2` — неправильні аргументи або немає файла.
 
-- Рушій розшифровки — той, що вибраний у вікні: модель із того самого кешу або API з тими самими адресою й
+- Рушій розшифровки — той, що вибраний у вікні: та сама завантажена модель або API з тими самими адресою й
   ключем. **Командний рядок нічого не завантажує**: якщо моделі ще немає, він так і скаже — завантаж її один
   раз у вікні.
-- Поки відкрите вікно MagScribe, команда відмовляється з помилкою: обидва режими ділять кеш і налаштування.
+- Поки відкрите вікно MagScribe, команда відмовляється з помилкою: обидва режими ділять моделі й налаштування.
 - Потрібна графічна сесія (Wayland або X), як і будь-якому Electron-застосунку; вікно при цьому не з'являється.
 - Конспекту й розділів тут немає навмисно: той, хто викликав команду, зробить їх сам із `timed`-виводу.
 - Звідки береться команда `magscribe`:

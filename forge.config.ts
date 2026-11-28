@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ForgeConfig } from '@electron-forge/shared-types';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
@@ -7,9 +9,17 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
+// The local engine is not bundled (see src/local.ts): its binding, koffi and the native packages npm installed
+// for this platform go into the package's node_modules, which the Vite plugin otherwise leaves out.
+const scoped = (scope: string): string[] =>
+  fs.readdirSync(path.join('node_modules', scope)).map((name) => path.join(scope, name));
+const ENGINE_MODULES = ['transcribe-cpp', 'koffi', ...scoped('@koromix'), ...scoped('@transcribe-cpp')];
+
 const config: ForgeConfig = {
   packagerConfig: {
-    asar: true,
+    // dlopen reads no asar: koffi's module and transcribe.cpp's libraries (with their backend modules) stay
+    // outside it, in app.asar.unpacked.
+    asar: { unpack: '{**/*.node,**/node_modules/@transcribe-cpp/**}' },
     // The OFL (fonts) and the MIT/ISC notices have to accompany the app itself, not just the repository, so
     // the file lands next to the binary as <app>/resources/THIRD-PARTY-LICENSES.md. ffmpeg is deliberately
     // not here: the app uses the system's own copy — see src/audio.ts.
@@ -24,6 +34,18 @@ const config: ForgeConfig = {
     icon: './assets/icon', // packager appends .ico/.icns per platform
   },
   rebuildConfig: {},
+  hooks: {
+    packageAfterCopy: async (_config, buildPath) => {
+      for (const name of ENGINE_MODULES) {
+        await fs.promises.cp(path.join('node_modules', name), path.join(buildPath, 'node_modules', name), {
+          recursive: true,
+          // koffi also ships a build for musl; every Linux this app installs on is glibc, and the Nix package
+          // could not even patch that one.
+          filter: (source) => !/[\\/]musl_[^\\/]+$/.test(source),
+        });
+      }
+    },
+  },
   makers: [
     new MakerSquirrel({ setupIcon: './assets/icon.ico' }),
     new MakerZIP({}, ['darwin']),
@@ -38,12 +60,12 @@ const config: ForgeConfig = {
         {
           // `entry` is just an alias for `build.lib.entry` in the corresponding file of `config`.
           entry: 'src/main.ts',
-          config: 'vite.main.config.ts',
+          config: 'vite.main.config.mts',
           target: 'main',
         },
         {
           entry: 'src/preload.ts',
-          config: 'vite.preload.config.ts',
+          config: 'vite.preload.config.mts',
           target: 'preload',
         },
       ],
@@ -66,9 +88,12 @@ const config: ForgeConfig = {
       [FuseV1Options.OnlyLoadAppFromAsar]: true,
       // The app lives on app://; file:// privileges buy it nothing.
       [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
-      // `strictlyRequireAllFuses: true` is not an option here: the Electron 44 binary has nine fuses and the
-      // @electron/fuses that forge 7 brings (1.8.0) knows eight, so it fails packaging outright. It would take
-      // @electron/fuses 2.x, i.e. a forge upgrade, to buy one warning on a future Electron bump.
+      // The two below keep Electron's defaults, spelled out because of the strict check.
+      [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
+      [FuseV1Options.WasmTrapHandlers]: true,
+      // Packaging fails when Electron brings a fuse this list does not set, instead of leaving it at a default
+      // nobody looked at.
+      strictlyRequireAllFuses: true,
     }),
   ],
 };

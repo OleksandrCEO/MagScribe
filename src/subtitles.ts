@@ -41,6 +41,38 @@ export const toSegments = (chunks: Chunk[]): Segment[] =>
     return [{ start, end: stop > start ? stop : start + MIN_SEGMENT_S, text: trimmed }];
   });
 
+const LINE_MAX_S = 6; // how long one subtitle line may stay on screen
+const LINE_MAX_CHARS = 80; // two short rows of a subtitle
+const PAUSE_S = 1.5; // a silence this long starts a new line
+
+/**
+ * Subtitle lines out of single words, for a model whose own segments run to twenty seconds and more (Parakeet):
+ * a line ends with its sentence, after a pause, or before it would grow past the limits above.
+ */
+export const wordsToLines = (words: Segment[]): Segment[] => {
+  const lines: Segment[] = [];
+  let line: Segment | null = null;
+  for (const { start, end, text } of words) {
+    const fits =
+      line !== null &&
+      start - line.end < PAUSE_S &&
+      end - line.start <= LINE_MAX_S &&
+      line.text.length + 1 + text.length <= LINE_MAX_CHARS;
+    if (line !== null && fits) {
+      line = { start: line.start, end, text: `${line.text} ${text}` };
+    } else {
+      if (line !== null) lines.push(line);
+      line = { start, end, text };
+    }
+    if (/[.!?…]$/.test(text)) {
+      lines.push(line);
+      line = null;
+    }
+  }
+  if (line !== null) lines.push(line);
+  return lines;
+};
+
 /** `00:01:23.45` → seconds. The shape ffmpeg prints in its `Duration:` banner. */
 export const parseClock = (clock: string): number => {
   const [hours, minutes, seconds] = clock.split(':').map(Number);

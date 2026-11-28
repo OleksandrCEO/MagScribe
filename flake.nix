@@ -25,7 +25,7 @@
           # in /usr/lib, which NixOS does not have. nix-ld resolves them from this list instead.
           NIX_LD = pkgs.lib.fileContents "${pkgs.stdenv.cc}/nix-support/dynamic-linker";
           # /run/opengl-driver/lib first: the system GPU driver has to win over mesa, or Vulkan (and with it
-          # WebGPU) fails to initialise inside the shell. The rest of the list is shared with the packaged
+          # the transcription on the card) fails to initialise inside the shell. The rest of the list is shared with the packaged
           # build — see nix/electron-libs.nix for what is in it and why.
           NIX_LD_LIBRARY_PATH =
             "/run/opengl-driver/lib:" + pkgs.lib.makeLibraryPath (import ./nix/electron-libs.nix pkgs);

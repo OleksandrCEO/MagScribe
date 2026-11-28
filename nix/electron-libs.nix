@@ -3,11 +3,9 @@
 # in sync by keeping the list here — `patchelf --print-needed` over `out/magscribe-linux-x64` says what is
 # missing if Electron ever gains a dependency.
 #
-# vulkan-loader is the odd one out, and it is not what makes WebGPU work: Electron ships its own libvulkan.so.1
-# next to the binary and finds it through $ORIGIN before anything on the library path. Keep the two apart —
-# nixpkgs' loader is built with SYSCONFDIR=/run/opengl-driver/share, where every ICD manifest names its driver by
-# an absolute /nix/store path that Chromium's GPU sandbox will not open, while Electron's own loader keeps the
-# upstream /etc default, which is the directory the sandbox does allow. See nix/magscribe.nix.
+# vulkan-loader and stdenv.cc.cc.lib are also what transcribe.cpp's prebuilt libraries need (libggml-vulkan.so
+# dlopens libvulkan.so.1; all of them link libstdc++). They run in the main process, outside Chromium's GPU
+# sandbox, so nixpkgs' loader and its /run/opengl-driver/share manifests are fine there.
 pkgs:
 
 with pkgs;

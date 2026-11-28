@@ -28,7 +28,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
 import { formatSize, pickUiLang, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
-import { modelBytes, MODELS } from '@/models';
+import { MODELS } from '@/models';
 import type { ExportedAudio, SelectedFile, Theme } from '@/preload';
 import type { AiTask, Prompts } from '@/prompts';
 import {
@@ -47,9 +47,8 @@ import {
 import { decodeInBrowser, SAMPLE_RATE } from '@/pcm';
 import { timecode, toSrt, toTimedText, type Segment } from '@/subtitles';
 import { connectionLabel, type AiSettings, type SpeechEngine } from '@/api';
-import { useApiSpeech } from '@/useApiSpeech';
-import { useWhisper } from '@/useWhisper';
-import type { Language } from '@/worker';
+import { useLocalModel } from '@/useLocalModel';
+import { useTranscribe, type Language } from '@/useTranscribe';
 import { cn } from 'cn';
 import { errorText } from '@/lib/utils';
 
@@ -134,8 +133,8 @@ type Job =
   // The three ffmpeg runs: one percentage, one source. `reading` decodes the file into samples for the model,
   // `exporting` encodes the track the audio screen shows, `saving` is the same encode from a result screen.
   | { kind: 'reading' | 'exporting' | 'saving'; percent: number }
-  // The worker. `merging` is its last phase: the chunks are decoded and the overlaps are being stitched.
-  | { kind: 'transcribing'; percent: number; merging: boolean }
+  // Either engine, piece by piece.
+  | { kind: 'transcribing'; percent: number }
   | { kind: 'ai'; task: AiTask }; // the summary engine: work too, and minutes of it
 
 // One block above the pill for every long wait; `value` is undefined for stages that have no percentage.
@@ -182,25 +181,22 @@ export default function App() {
   const {
     modelId,
     models,
-    device,
-    fp16,
+    gpu,
     recommended,
     started,
     download,
-    model,
+    device,
     modelError,
-    fallback,
     modelStage,
     askModel,
     setAskModel,
-    transcribe,
-    restart,
+    retry,
     cancelDownload,
     switchModel,
     allowModel,
     forgetModel,
-  } = useWhisper(s, uiLang, engines?.speech === 'whisper');
-  const apiSpeech = useApiSpeech();
+  } = useLocalModel(engines?.speech === 'whisper');
+  const transcription = useTranscribe();
 
   // The language of the recording, not of the interface: three bare words, each with a tooltip of its own.
   const speech: { value: Language; label: string; title: string }[] = [
@@ -257,7 +253,7 @@ export default function App() {
     window.api.setLang(uiLang);
   }, [uiLang]);
 
-  // ffmpeg or the worker holding the file: this is what freezes the text and what the stop button can stop.
+  // ffmpeg or the engine holding the file: this is what freezes the text and what the stop button can stop.
   const running = job !== null && job.kind !== 'ai';
   // The summary run counts as work too: it lasts minutes, the machine must not doze off in it, closing the
   // window has to ask, and nothing new may start underneath it and then be overwritten by its answer.
@@ -299,7 +295,7 @@ export default function App() {
     event.preventDefault();
     stopDragging();
 
-    // A drop mid-run would wipe the result the worker is still streaming into.
+    // A drop mid-run would wipe the result the engine is still streaming into.
     const dropped = event.dataTransfer.files[0];
     if (!dropped || busy) return;
     pickFile({ path: window.api.getPathForFile(dropped), name: dropped.name, size: dropped.size });
@@ -317,7 +313,7 @@ export default function App() {
   /** Stops whatever is running and keeps whatever it has already produced. */
   const stop = (): void => {
     setConfirming(false);
-    // A summary run has nothing to resume and no worker to replace: cancel it and drop its answer.
+    // A summary run has nothing to resume: cancel it and drop its answer.
     if (job?.kind === 'ai') {
       aiStopped.current = true;
       window.api.cancelAi();
@@ -326,10 +322,8 @@ export default function App() {
     }
     stopped.current = true;
     window.api.cancelAudio(); // kills ffmpeg if we are still converting
-    // Either way the run in flight resolves with nothing. The worker is the only way out of a Whisper run, so a
-    // fresh one loads the model again; the API run just drops its request.
-    if (speechEngine.current === 'api') apiSpeech.stop();
-    else restart();
+    // Either way the run in flight resolves with nothing: the piece in flight is dropped, the model stays loaded.
+    transcription.stop(speechEngine.current === 'whisper');
 
     // Where the text got to: the run can pick up there instead of starting the file over.
     const reached = covered.current;
@@ -343,7 +337,7 @@ export default function App() {
 
   /** `from` resumes a stopped run at that second of the file, keeping the text it already produced. */
   /**
-   * Samples for the worker. ffmpeg does it when the machine has one — it streams, reports a percentage and
+   * Samples for the engine. ffmpeg does it when the machine has one — it streams, reports a percentage and
    * reads anything. Without it the browser's own decoder stands in: it holds the whole file in memory and only
    * knows the containers Chromium can demux, which is enough for the short clips this case is about.
    */
@@ -382,22 +376,16 @@ export default function App() {
       setJob((current) => (current?.kind === 'reading' ? null : current));
       return;
     }
-    if (stopped.current) return; // the stop caught up while ffmpeg was finishing: the worker is a new one
+    if (stopped.current) return; // the stop caught up while ffmpeg was finishing
 
-    setJob({ kind: 'transcribing', percent: 0, merging: false });
+    setJob({ kind: 'transcribing', percent: 0 });
     try {
-      const result = await (engine === 'api' ? apiSpeech.transcribe : transcribe)(samples, language, {
+      const result = await transcription.transcribe(engine === 'whisper', samples, language, {
         onProgress: (percent, reached) => {
-          setJob({ kind: 'transcribing', percent, merging: false });
+          setJob({ kind: 'transcribing', percent });
           covered.current = offset + reached;
         },
-        onMerging: () =>
-          setJob((current) => (current?.kind === 'transcribing' ? { ...current, merging: true } : current)),
         onPartial: (text) => {
-          // More text is still coming, so the «stitching» the estimate announced a moment ago has not started.
-          setJob((current) =>
-            current?.kind === 'transcribing' && current.merging ? { ...current, merging: false } : current,
-          );
           if (Date.now() - painted.current < PAINT_EVERY_MS) return;
           painted.current = Date.now();
           setTranscript(kept + text);
@@ -425,7 +413,7 @@ export default function App() {
   /** Starts the run, or arranges for it: the model may still be loading, or not be downloaded at all yet. */
   const startOrWait = (from?: number): void => {
     pendingFrom.current = from;
-    if (viaApi || model) {
+    if (viaApi || device) {
       void startTranscription(from, viaApi ? 'api' : 'whisper');
       return;
     }
@@ -480,7 +468,7 @@ export default function App() {
 
   /**
    * Hands over the audio track from a result screen. Nothing kept it: the transcription decodes the file into
-   * samples, gives them to the worker and lets them go, so the track is encoded now — and deliberately without
+   * samples, gives them to the engine and lets them go, so the track is encoded now — and deliberately without
    * touching `audio`, which would send the window to the export screen and take the results off it.
    */
   const saveTrack = async (): Promise<void> => {
@@ -544,7 +532,7 @@ export default function App() {
 
   // Loading the model takes a few seconds on every start — let the click wait for it instead of the person.
   useEffect(() => {
-    if (!pending || model === null || busy) return;
+    if (!pending || device === null || busy) return;
     // The wait is over, and clearing the flag is what keeps this effect from firing again.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPending(false);
@@ -552,7 +540,7 @@ export default function App() {
     // startTranscription is a new function on every render; the flag above, not its identity, decides when
     // this runs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pending, model, busy]);
+  }, [pending, device, busy]);
 
   /** The job in words, or — when there is no job — whatever the model itself is still doing. */
   const barFor = (current: Job | null): Bar | null => {
@@ -569,9 +557,7 @@ export default function App() {
       case 'saving':
         return { label: s.job.audioFile, value: current.percent };
       case 'transcribing':
-        return current.merging
-          ? { label: s.job.merging }
-          : { label: s.job.transcribing, value: current.percent };
+        return { label: s.job.transcribing, value: current.percent };
       case 'ai':
         return { label: current.task === 'summary' ? s.job.summary : s.job.chapters };
     }
@@ -589,7 +575,7 @@ export default function App() {
 
   const status = busy
     ? s.status.awake
-    : viaApi || model
+    : viaApi || device
       ? transcript || audio
         ? s.status.done
         : viaApi
@@ -604,7 +590,7 @@ export default function App() {
   // What does the transcription and how, for the status line and the About window.
   const engineLine = viaApi
     ? connectionLabel(engines.apis.speech)
-    : model && `${model.adapter} · ${model.encoder}`;
+    : device;
   // A Whisper that failed is no news while the API transcribes.
   const shownError = viaApi ? null : modelError;
 
@@ -801,7 +787,7 @@ export default function App() {
               </div>
             ) : (
               // All three are editable in place — misheard names, subtitle wording before YouTube, clumsy
-              // chapter titles. The worker still streams into the transcript while it runs, so that one waits.
+              // chapter titles. The engine still streams into the transcript while it runs, so that one waits.
               <Textarea
                 className={cn(
                   panelClass,
@@ -953,15 +939,11 @@ export default function App() {
             'pointer-events-auto flex flex-col gap-0.5 pb-1.5 text-xs',
             shownError ? 'text-destructive' : cn('text-muted-foreground', wideOnly),
           )}
-          title={(!viaApi && fallback) || undefined}
           aria-live="polite"
         >
           <span>{shownError ?? status}</span>
           {shownError ? (
-            <StatusLink
-              label={s.ui.retry}
-              onClick={restart}
-            />
+            <StatusLink label={s.ui.retry} onClick={retry} />
           ) : !viaApi && modelStage === 'absent' && modelId ? (
             <StatusLink label={s.ui.downloadModel} onClick={() => setAskModel(modelId)} />
           ) : (
@@ -1100,7 +1082,7 @@ export default function App() {
       <SetupDialog
         s={s}
         open={askModel !== null && !setupDone}
-        modelSize={formatSize(modelBytes(askModel ?? recommended, device, fp16), s)}
+        modelSize={formatSize(MODELS[askModel ?? recommended].bytes, s)}
         onDone={finishSetup}
         onClose={declineModel}
       />
@@ -1108,9 +1090,9 @@ export default function App() {
         open={askModel !== null && setupDone}
         title={s.modelDialog.title}
         cancel={s.modelDialog.cancel}
-        confirm={s.modelDialog.confirm(formatSize(modelBytes(askModel ?? recommended, device, fp16), s))}
+        confirm={s.modelDialog.confirm(formatSize(MODELS[askModel ?? recommended].bytes, s))}
         close={s.ui.close}
-        body={s.modelDialog.body(MODELS[recommended].name, device === 'webgpu')}
+        body={s.modelDialog.body(MODELS[recommended].name, gpu)}
         tone="default"
         onConfirm={allowModel}
         onClose={declineModel}
@@ -1120,8 +1102,6 @@ export default function App() {
           value={askModel ?? recommended}
           states={models}
           recommended={recommended}
-          device={device}
-          fp16={fp16}
           busy={false}
           onChange={setAskModel}
         />
@@ -1135,7 +1115,7 @@ export default function App() {
         body={s.ffmpegDialog.body(noFfmpeg ?? '')}
         tone="default"
         onConfirm={() => {
-          window.api.openFfmpegDownload();
+          window.api.openLink('ffmpeg');
           setNoFfmpeg(null);
         }}
         // Re-ask on the way out: ffmpeg may have been installed while this window was open.
@@ -1152,8 +1132,6 @@ export default function App() {
         model={modelId ?? recommended}
         states={models}
         recommended={recommended}
-        device={device}
-        fp16={fp16}
         busy={busy}
         onModel={switchModel}
         onDeleteModel={(id) => void forgetModel(id).then(() => toast.success(s.toast.modelDeleted), failWith)}

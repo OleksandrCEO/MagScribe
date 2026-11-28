@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseClock, timecode, toSegments, toSrt, toTimedText } from './subtitles.ts';
+import { parseClock, timecode, toSegments, toSrt, toTimedText, wordsToLines } from './subtitles.ts';
 import { STRINGS } from './i18n.ts';
 
 // Everything here is a pure function over numbers and strings: no media file, no model, no fixtures. These are
@@ -110,4 +110,31 @@ test('both languages answer every key', () => {
   for (const [lang, strings] of Object.entries(STRINGS)) {
     for (const line of flatten(strings)) assert.ok(line.trim().length > 0, `${lang} has an empty line`);
   }
+});
+
+const word = (start: number, end: number, text: string) => ({ start, end, text });
+
+test('wordsToLines ends a line at the end of a sentence', () => {
+  const words = [word(0, 0.5, 'Бонус'), word(0.5, 1, 'працює.'), word(1.2, 1.6, 'Коротше,'), word(1.6, 2, 'так.')];
+  const lines = wordsToLines(words);
+  assert.deepEqual(lines, [
+    { start: 0, end: 1, text: 'Бонус працює.' },
+    { start: 1.2, end: 2, text: 'Коротше, так.' },
+  ]);
+});
+
+test('wordsToLines starts a new line after a pause', () => {
+  const lines = wordsToLines([word(0, 0.5, 'один'), word(3, 3.5, 'два')]);
+  assert.deepEqual(lines.map(({ text }) => text), ['один', 'два']);
+});
+
+test('wordsToLines keeps a line within the time and length limits', () => {
+  const words = Array.from({ length: 40 }, (_, index) => word(index * 0.4, index * 0.4 + 0.3, 'слово'));
+  const lines = wordsToLines(words);
+  assert.ok(lines.length > 1);
+  for (const { start, end, text } of lines) {
+    assert.ok(end - start <= 6, `${end - start} s`);
+    assert.ok(text.length <= 80, `${text.length} chars`);
+  }
+  assert.equal(lines.map(({ text }) => text).join(' '), words.map(({ text }) => text).join(' '));
 });

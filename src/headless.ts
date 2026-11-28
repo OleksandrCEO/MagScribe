@@ -1,27 +1,22 @@
 /**
  * The renderer of the command line's hidden window (`index.html#cli`, see cli.ts and main.ts).
  *
- * It does what the window does on a click, minus the questions: the same transcription engine the person chose —
- * an API, or the same adapter probe, model and worker. What the window would ask about — a model that is not
- * downloaded — fails here instead, and the worker is told to stay offline so a fallback cannot fetch anything.
+ * It does what the window does on a click, minus the questions: the same transcription engine the person chose
+ * — an API, or the local model — and the same pieces. What the window would ask about — a model that is not
+ * downloaded — fails here instead: the command line downloads nothing.
  */
-import { connectionLabel, type Connection } from '@/api';
-import type { CliJob } from '@/cli';
-import { findGpu, isRealGpu } from '@/gpu';
+import { connectionLabel } from '@/api';
 import { pickUiLang, STRINGS, UI_LANGS } from '@/i18n';
-import { MODEL_IDS, MODELS, modelStates, recommendedModel } from '@/models';
+import { MODEL_IDS, MODELS, recommendedModel } from '@/models';
 import { errorText } from '@/lib/utils';
 import { LANG_KEY, MODEL_KEY, readSetting } from '@/settings';
-import { transcribeOverApi } from '@/useApiSpeech';
-import type { WorkerRequest, WorkerResponse } from '@/worker';
+import { transcribeInPieces } from '@/useTranscribe';
 
 const lang = readSetting(LANG_KEY, UI_LANGS, pickUiLang(navigator.language));
 const s = STRINGS[lang];
 window.api.setLang(lang); // main's own lines (ffmpeg, memory) in the same language as ours
 
-const fail = (error: unknown): void => window.api.cliFail(errorText(error));
-
-/** Logs a percentage only when the whole number changes; a line per token would flood stderr. */
+/** Logs a percentage only when the whole number changes; a line per update would flood stderr. */
 const percentLog = (line: (percent: number) => string): ((percent: number) => void) => {
   let last = -1;
   return (percent) => {
@@ -32,55 +27,27 @@ const percentLog = (line: (percent: number) => string): ((percent: number) => vo
   };
 };
 
-/** The transcription engine set to an API in the window: the same pieces and requests a click would send. */
-const runApi = async ({ file, language }: Pick<CliJob, 'file' | 'language'>, connection: Connection): Promise<void> => {
-  window.api.cliLog(s.cli.engine(connectionLabel(connection)));
+const run = async (): Promise<void> => {
+  const { file, language } = await window.api.cliJob();
+  const { speech, apis } = await window.api.getAiSettings();
+  const local = speech === 'whisper';
+
+  if (local) {
+    const { states, gpu } = await window.api.localInfo();
+    const id = readSetting(MODEL_KEY, MODEL_IDS, recommendedModel(gpu));
+    if (states[id] !== 'ready') throw new Error(s.cli.noModel(MODELS[id].name));
+    window.api.cliLog(s.cli.engine(`${MODELS[id].name} · ${await window.api.prepareLocal(id)}`));
+  } else {
+    window.api.cliLog(s.cli.engine(connectionLabel(apis.speech)));
+  }
+
   window.api.onAudioProgress(percentLog(s.cli.reading));
   const audio = await window.api.extractAudio(file);
-  const transcribing = percentLog(s.cli.transcribing);
-  const result = await transcribeOverApi(audio, language, {
-    onProgress: transcribing,
-    onMerging: () => undefined,
+  const result = await transcribeInPieces(local, audio, language, {
+    onProgress: percentLog(s.cli.transcribing),
     onPartial: () => undefined,
   });
   if (result) window.api.cliDone(result.text, result.segments);
 };
 
-const run = async (): Promise<void> => {
-  const job = await window.api.cliJob();
-  const { speech, apis } = await window.api.getAiSettings();
-  if (speech !== 'whisper') return runApi(job, apis.speech);
-
-  const gpu = await findGpu();
-  const id = readSetting(MODEL_KEY, MODEL_IDS, recommendedModel());
-  const states = await modelStates(isRealGpu(gpu) ? 'webgpu' : 'wasm', isRealGpu(gpu) && gpu.fp16);
-  if (states[id] !== 'ready') throw new Error(s.cli.noModel(MODELS[id].name));
-
-  const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-  worker.addEventListener('error', (event) => window.api.cliFail(event.message || s.error.workerFailed));
-
-  const transcribing = percentLog(s.cli.transcribing);
-  worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
-    const message = event.data;
-    if (message.type === 'fallback') window.api.cliLog(s.error.fallback(message.from, message.reason));
-    else if (message.type === 'progress') transcribing(message.progress);
-    else if (message.type === 'merging') window.api.cliLog(s.cli.merging);
-    else if (message.type === 'result') window.api.cliDone(message.text, message.segments);
-    else if (message.type === 'error') window.api.cliFail(message.message);
-    else if (message.type === 'ready') {
-      window.api.cliLog(s.cli.engine(`${message.adapter} · ${message.encoder}`));
-      void window.api
-        .extractAudio(job.file)
-        .then((audio) => {
-          const request: WorkerRequest = { type: 'transcribe', audio, language: job.language };
-          worker.postMessage(request, [audio.buffer]);
-        })
-        .catch(fail);
-    }
-  });
-
-  window.api.onAudioProgress(percentLog(s.cli.reading));
-  worker.postMessage({ type: 'load', lang, model: id, offline: true } satisfies WorkerRequest);
-};
-
-run().catch(fail);
+run().catch((error: unknown) => window.api.cliFail(errorText(error)));

@@ -1,12 +1,12 @@
 /**
  * The command line: `magscribe --transcribe <file> [--format txt|srt|timed] [--lang uk|en|auto]`.
  *
- * Only the parsing and the output live here; main.ts runs the job in a hidden window, because the model needs
- * the same Chromium (WebGPU, Cache Storage) the window has. No electron imports: `npm test` reads this file.
+ * Only the parsing and the output live here; main.ts runs the job in a hidden window, which holds the settings
+ * and runs the same pieces a click does. No electron imports: `npm test` reads this file.
  */
 import { parseArgs } from 'node:util';
 import { toSrt, toTimedText, type Segment } from './subtitles.ts';
-import type { Language } from './worker';
+import type { Language } from './useTranscribe';
 
 export const CLI_FORMATS = ['txt', 'srt', 'timed'] as const;
 export type CliFormat = (typeof CLI_FORMATS)[number];

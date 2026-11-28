@@ -47,12 +47,15 @@ export const aiSettings = (): AiSettings => {
   return { engine, speech, apis: { speech: visible('speech'), summary: visible('summary') } };
 };
 
-/** One API's key in clear, for the request header and nothing else. Null when none is stored. */
-export const aiKey = (role: ApiRole): string | null => {
+/**
+ * One API's key in clear, for the request header and nothing else. Null when none is stored. The asynchronous
+ * safeStorage opens what the synchronous one (Electron 44 and before) locked, so older files keep working.
+ */
+export const aiKey = async (role: ApiRole): Promise<string | null> => {
   const key = keyFor(readStored(), role);
   if (key === null) return null;
   try {
-    return safeStorage.decryptString(Buffer.from(key, 'base64'));
+    return (await safeStorage.decryptStringAsync(Buffer.from(key, 'base64'))).result;
   } catch {
     // A keyring that was reset or swapped cannot open what the old one locked.
     throw new Error(t().error.keyUnreadable);
@@ -61,20 +64,24 @@ export const aiKey = (role: ApiRole): string | null => {
 
 // On Linux, with no keyring to ask, Chromium encrypts with a password hardcoded in its source — the key would be
 // as good as plain text on disk. Refusing is better than pretending.
-const keyringReady = (): boolean =>
-  safeStorage.isEncryptionAvailable() &&
+const keyringReady = async (): Promise<boolean> =>
+  (await safeStorage.isAsyncEncryptionAvailable()) &&
   (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
 
 /** Stores an update that `parseUpdate` already checked, and answers with what the window may now see. */
-export const saveAiSettings = (update: AiSettingsUpdate): AiSettings => {
-  const encrypt = (key: string): string => {
-    if (!keyringReady()) throw new Error(t().error.noKeyring);
-    return safeStorage.encryptString(key).toString('base64');
-  };
+export const saveAiSettings = async (update: AiSettingsUpdate): Promise<AiSettings> => {
+  // The keys typed in this update, encrypted up front: `updateKeys` is a pure function and takes them ready.
+  const encrypted = new Map<string, string>();
+  for (const role of API_ROLES) {
+    const { key } = update.apis[role];
+    if (!key || encrypted.has(key)) continue;
+    if (!(await keyringReady())) throw new Error(t().error.noKeyring);
+    encrypted.set(key, (await safeStorage.encryptStringAsync(key)).toString('base64'));
+  }
   const apis = Object.fromEntries(
     API_ROLES.map((role) => [role, { baseUrl: update.apis[role].baseUrl, model: update.apis[role].model }]),
   ) as StoredApis['apis'];
-  const keys = updateKeys(readStored().keys, update.apis, encrypt);
+  const keys = updateKeys(readStored().keys, update.apis, (key) => encrypted.get(key) as string);
 
   const next: Stored = { engine: update.engine, speech: update.speech, apis, keys };
   fs.writeFileSync(settingsFile(), JSON.stringify(next), { mode: 0o600 });

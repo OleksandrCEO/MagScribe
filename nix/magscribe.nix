@@ -55,11 +55,10 @@ pkgs.stdenv.mkDerivation {
   # the GPU process fails every EGL display type and exits during initialisation. libnotify decides whether
   # Notification.isSupported().
   #
-  # nixpkgs' vulkan-loader deliberately does NOT belong here, even though Electron dlopens libvulkan.so.1: it is
-  # built with SYSCONFDIR=/run/opengl-driver/share, and every ICD manifest there names its driver by an absolute
-  # /nix/store path that Chromium's GPU sandbox refuses to open — the loader then reports "Found no drivers" and
-  # WebGPU drops to SwiftShader. Electron ships its own loader next to the binary with the upstream /etc default,
-  # which is exactly where the sandbox does allow a manifest, so leave that one to win the RUNPATH.
+  # The transcription engine's libraries (transcribe.cpp, in resources/app.asar.unpacked) are linked like any
+  # other ELF here: autoPatchelfHook gives libggml-vulkan.so nixpkgs' vulkan-loader from buildInputs, which finds
+  # the driver through /run/opengl-driver/share. That works because the engine runs in the main process, outside
+  # Chromium's GPU sandbox.
   runtimeDependencies = map pkgs.lib.getLib (with pkgs; [
     libGL
     libnotify
@@ -102,9 +101,8 @@ pkgs.stdenv.mkDerivation {
   # GPLv3 and conveying one would oblige us to publish matching sources for every library inside it — for
   # encoders this app never calls. nixpkgs' ffmpeg is the user's own copy, so nothing is conveyed.
   #
-  # /run/opengl-driver/lib above is not decoration: Chromium's GPU process dlopens libGLX_nvidia.so.0 by soname
-  # before it enters its sandbox, and that is the copy the Vulkan ICD manifest in /etc/vulkan/icd.d resolves to.
-  # Drop it and WebGPU falls back to SwiftShader on the CPU. The scale-factor flag is for KDE Wayland, which
+  # /run/opengl-driver/lib above is not decoration: Chromium's GPU process loads the vendor halves of EGL from
+  # there for the window itself. The scale-factor flag is for KDE Wayland, which
   # otherwise counts the display scale twice and renders the window about four times too large.
 
   desktopItems = [
