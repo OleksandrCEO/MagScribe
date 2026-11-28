@@ -47,7 +47,7 @@ const uk = {
     cancelDownload: 'Скасувати завантаження',
     retry: 'Спробувати ще раз',
     dropTitle: 'Перетягніть відео або аудіо',
-    dropHint: 'MP4, MKV, MOV, MP3, WAV та ін., а також SRT, TXT',
+    dropHint: 'MP4, MKV, MOV, MP3, WAV тощо, а також SRT, TXT',
     dropPick: 'Вибрати файл',
     recent: 'Нещодавні',
     forget: 'Прибрати з історії',
