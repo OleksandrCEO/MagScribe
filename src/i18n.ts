@@ -333,6 +333,8 @@ const uk = {
     translationBroken: 'Модель повернула не всі репліки — спробуйте ще раз',
     noCues: 'У файлі немає жодної репліки з таймкодом',
     emptyText: 'Файл порожній',
+    documentTooBig: (mb: number): string => `Файл більший за ${mb} МБ — це не схоже на субтитри чи текст`,
+    notUtf8: 'Файл не в кодуванні UTF-8. Збережи його в UTF-8 і відкрий знову.',
     cliTimeout: (cli: string, seconds: number): string => `${cli} не вклався у ${seconds} секунд`,
     summaryOff: 'Конспект вимкнено в налаштуваннях.',
     apiBadUrl: 'Адреса API має починатися з https:// (http:// — лише для localhost) і бути без логіна та параметрів.',
@@ -359,6 +361,7 @@ const uk = {
   // The command line (see cli.ts). Progress and errors go to stderr; stdout carries nothing but the result.
   cli: {
     notAFile: (file: string): string => `Не файл: ${file}`,
+    notMedia: (file: string): string => `Не відео й не аудіо: ${file}`,
     busy: 'MagScribe уже запущений. Закрий його вікно й повтори команду.',
     guiBlocked: 'MagScribe зараз розпізнає файл із командного рядка. Відкрий вікно, коли він закінчить.',
     noModel: (name: string): string =>
@@ -669,6 +672,8 @@ const en: typeof uk = {
     translationBroken: 'The model did not return every cue — try again',
     noCues: 'The file holds no timed cues',
     emptyText: 'The file is empty',
+    documentTooBig: (mb: number): string => `The file is over ${mb} MB — too big for subtitles or text`,
+    notUtf8: 'The file is not UTF-8. Save it again as UTF-8 and open it once more.',
     cliTimeout: (cli: string, seconds: number): string => `${cli} did not finish within ${seconds} seconds`,
     summaryOff: 'The summary is switched off in the settings.',
     apiBadUrl: 'The API address must start with https:// (http:// only for localhost), with no login or parameters.',
@@ -694,6 +699,7 @@ const en: typeof uk = {
 
   cli: {
     notAFile: (file: string): string => `Not a file: ${file}`,
+    notMedia: (file: string): string => `Neither video nor audio: ${file}`,
     busy: 'MagScribe is already running. Close its window and run the command again.',
     guiBlocked: 'MagScribe is transcribing a file from the command line. Open the window once it is done.',
     noModel: (name: string): string =>

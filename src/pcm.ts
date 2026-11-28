@@ -30,6 +30,14 @@ export const fitsInMemory = (seconds: number, freeBytes: number): boolean =>
   seconds * BYTES_PER_SECOND * 2 < freeBytes * 0.5;
 
 /**
+ * The memory `fitsInMemory` measures against. Elsewhere that is what is free; macOS counts only untouched pages
+ * as free and keeps the rest as cache it hands back on demand (a few hundred MB «free» on 16 GB is normal), so
+ * there half of all memory stands in for it.
+ */
+export const memoryBudget = (platform: string, freeBytes: number, totalBytes: number): number =>
+  platform === 'darwin' ? totalBytes / 2 : freeBytes;
+
+/**
  * Decodes a media file into 16 kHz mono samples using the browser's own decoder.
  *
  * Measured on this Chromium: mp3, flac, mp4, mov and even mkv come back decoded (wav, ogg/opus, m4a and webm

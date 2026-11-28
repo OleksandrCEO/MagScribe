@@ -16,8 +16,13 @@ on:
   release:
     types: [published]
 
+# The build reads only: `npm ci` runs the install scripts of every dependency, and none of them gets a token that
+# can write. Uploading to the release is a job of its own, with write access and no npm in it.
 permissions:
-  contents: write # gh release upload
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
   make:
@@ -26,12 +31,11 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest] # macos-latest is Apple Silicon
     runs-on: ${{ matrix.os }}
-    env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG || github.ref }}
+          persist-credentials: false # no token left in .git/config for a build script to find
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -59,8 +63,20 @@ jobs:
           name: magscribe-${{ runner.os }}
           path: dist/*
           if-no-files-found: error
-      - if: env.TAG != ''
-        shell: bash
-        env:
+
+  release:
+    needs: make
+    if: github.event.release.tag_name != '' || inputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # gh release upload
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: magscribe-*
+          path: dist
+          merge-multiple: true
+      - env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release upload "$TAG" dist/* --clobber

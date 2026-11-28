@@ -93,13 +93,23 @@ const download = async (id: ModelId, onProgress: (percent: number) => void, sign
 
     let received = have;
     let shown = -1;
+    let overrun = false; // more than the file holds: cut off here, and the hash check below deletes the part
     const body = Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>);
     body.on('data', (chunk: Uint8Array) => {
       received += chunk.length;
+      if (received > bytes) {
+        overrun = true;
+        body.destroy();
+        return;
+      }
       const percent = Math.floor((received / bytes) * 100);
       if (percent !== shown) onProgress((shown = percent));
     });
-    await pipeline(body, fs.createWriteStream(part, { flags: have > 0 ? 'a' : 'w' }), { signal });
+    try {
+      await pipeline(body, fs.createWriteStream(part, { flags: have > 0 ? 'a' : 'w' }), { signal });
+    } catch (error) {
+      if (!overrun) throw error;
+    }
   }
 
   if ((await sha256(part)) !== MODELS[id].sha256) {

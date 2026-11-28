@@ -91,11 +91,6 @@ const countCues = (srt: string): number => srtParts(srt).flat().length;
 const countChapters = (text: string): number =>
   text.split('\n').filter((line) => /^\s*\d{1,2}:\d\d/.test(line)).length;
 
-// A token at a time would re-render the whole window while the GPU is busy, and the later a long run gets, the
-// more text each repaint lays out. Twice a second still reads as streaming, and `result` repaints the final
-// text in full, so the frames dropped in between cost nothing.
-const PAINT_EVERY_MS = 500;
-
 const THEME_KEY = 'theme';
 
 // The labels live in i18n, keyed by the same value — `s.theme[value]`.
@@ -116,9 +111,11 @@ type Translation =
   | { state: 'done'; srt: string }
   | { state: 'failed'; error: string };
 
-// Languages translated at once. Each is a request of its own, so one failure costs one language; more at once
+// Languages translated at once. Each goes on its own, so one failure costs one language; more at once
 // would only run into the API's rate limits or load the machine with CLI processes.
 const TRANSLATE_AT_ONCE = 3;
+// Cues in one translation request: about ten minutes of speech, a reply well inside any model's output limit.
+const TRANSLATE_BATCH = 200;
 
 type Screen = View | 'pick' | 'audio';
 
@@ -236,6 +233,9 @@ export default function App() {
   const [setupDone, setSetupDone] = useState(() => readSetting(SETUP_KEY, ['done'], '') === 'done');
   const [prompts, setPrompts] = useState<Prompts>(readPrompts); // the instructions the summary engine gets
   const [language, setLanguage] = useState<Language>('uk');
+  // Opened subtitles are in a language nobody named: none is skipped when translating, the original has no code.
+  // The speech language stays as chosen for the next run; a click on it names the opened file's language too.
+  const [unknownLang, setUnknownLang] = useState(false);
   const [job, setJob] = useState<Job | null>(null); // the one thing the window is doing, or nothing
   const [transcript, setTranscript] = useState('');
   // A run has put its text on screen. Separate from `transcript` because the panel is editable: selecting all
@@ -301,7 +301,6 @@ export default function App() {
   const fileIndex = useRef(0); // the file of the list the run is on
   const parts = useRef<Part[]>([]); // the files a run has finished, which a resumed run keeps
   const pendingFrom = useRef<Resume | undefined>(undefined); // what the click asked for while the model loaded
-  const painted = useRef(0); // when the streaming text was last written into the panel, see PAINT_EVERY_MS
 
   useEffect(() => {
     void window.api.hasFfmpeg().then(setFfmpegReady);
@@ -366,6 +365,7 @@ export default function App() {
       // A click still waiting for the model was about the old file: it must not start on the new one.
       setPending(false);
       pendingFrom.current = undefined;
+      setUnknownLang(false);
     }
     setSegments([]);
     setSubtitles('');
@@ -381,11 +381,19 @@ export default function App() {
    * a crumb away, rebuilt as a clean .srt (a .vtt included), so the translation reads them like a run's own.
    */
   const openDocument = async (picked: SelectedFile, kind: 'subtitles' | 'text'): Promise<void> => {
-    let content: string;
+    let bytes: Uint8Array;
     try {
-      content = new TextDecoder().decode(await window.api.readBytes(picked.path));
+      bytes = await window.api.readBytes(picked.path);
     } catch (error) {
       failWith(error);
+      return;
+    }
+    let content: string;
+    try {
+      // fatal: a cp1251 .srt would otherwise open as mojibake, with nothing to say why.
+      content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      toast.error(s.error.notUtf8);
       return;
     }
     // Subtitles of several files, as a run without «merge» saves them, come back apart at their rules.
@@ -406,7 +414,7 @@ export default function App() {
     setSubtitles(kind === 'subtitles' ? `${joinParts(cueParts.map(toSrt))}\n` : '');
     if (kind === 'subtitles') {
       setView('subtitles');
-      setLanguage(null); // the file's language is unknown: «Авто» skips no language when translating
+      setUnknownLang(true);
     }
     if (keepHistory) remember(withRecent(history, [picked]));
   };
@@ -452,7 +460,11 @@ export default function App() {
   };
 
   const chooseFile = async (): Promise<void> => {
-    pickFiles(await window.api.selectFiles());
+    try {
+      pickFiles(await window.api.selectFiles());
+    } catch (error) {
+      failWith(error);
+    }
   };
 
   const remember = (entries: HistoryEntry[]): void => {
@@ -581,6 +593,8 @@ export default function App() {
 
     const stopped = beginJob();
     setPending(false);
+    // A click or the effect that waits for the model calls this, never a render; the compiler loses track of that.
+    // eslint-disable-next-line react-hooks/purity
     startedAt.current = Date.now();
     try {
       for (let index = first; index < list.length; index += 1) {
@@ -609,9 +623,9 @@ export default function App() {
             setJob({ kind: 'transcribing', percent, step: step(index) });
             covered.current = at + reached;
           },
+          // Once a piece, not a token: every one is painted, so a stop or a failure leaves the text as far as
+          // `covered` says it goes.
           onPartial: (text) => {
-            if (Date.now() - painted.current < PAINT_EVERY_MS) return;
-            painted.current = Date.now();
             setTranscript(textOf([...done, { text: kept + text }]));
             setRan(true);
           },
@@ -629,6 +643,7 @@ export default function App() {
       setSegments(kept ? [] : timed);
       setSubtitles(kept ? '' : merged ? toSrt(timed) : `${joinParts(done.map(({ segments }) => toSrt(segments)))}\n`);
       setResumeAt(null);
+      // eslint-disable-next-line react-hooks/purity -- see startedAt above
       setElapsed(Math.round((Date.now() - startedAt.current) / 1000));
       window.api.notify('MagScribe', s.toast.transcribed(s.words(countWords(whole))));
     } catch (error) {
@@ -684,6 +699,7 @@ export default function App() {
     }
 
     clearResults();
+    setFresh(false); // the list is not being put together any more: a drop on the audio screen starts a new one
     const stopped = beginJob();
     setJob({ kind: 'exporting', percent: 0 });
     try {
@@ -722,10 +738,11 @@ export default function App() {
     }
   };
 
-  const copy = async (text: string): Promise<void> => {
-    if (await window.api.copyText(text)) toast.success(s.toast.copied);
-    else toast.error(s.toast.clipboardRefused);
-  };
+  const copy = (text: string): void =>
+    void window.api.copyText(text).then(
+      (copied) => (copied ? toast.success(s.toast.copied) : toast.error(s.toast.clipboardRefused)),
+      failWith,
+    );
 
   const save = async (saved: Promise<boolean>): Promise<void> => {
     try {
@@ -756,21 +773,27 @@ export default function App() {
     }
   };
 
-  // The languages the button translates into; the speech language is the subtitles' own, so it is skipped.
+  const original = unknownLang ? null : language; // the subtitles' own language, null when nobody knows it
+  // The languages the button translates into; the subtitles' own is skipped.
   const targets = (translateMode === 'all' ? TRANSLATE_LANGS : translateMode === 'pick' ? translateLangs : []).filter(
-    (code) => code !== language,
+    (code) => code !== original,
   );
 
   /**
-   * Every language a request of its own, a few at a time, on the summary engine. The model gets only the numbered
-   * texts of the .srt as it stands in the panel, and the timings are put back by number, so it cannot move them.
-   * The cues of several files are numbered on across their rules, and the rules go back where they stood.
+   * Every language on its own, a few at a time, on the summary engine, `TRANSLATE_BATCH` cues per request. The
+   * model gets only the numbered texts of the .srt as it stands in the panel, and the timings are put back by
+   * number, so it cannot move them. The cues of several files run on across their rules, and the rules go back
+   * where they stood.
    */
   const translate = async (codes: string[]): Promise<void> => {
     const cueParts = srtParts(subtitles);
     const cues = cueParts.flat();
     if (cues.length === 0 || codes.length === 0) return;
-    const lines = numberedLines(cues);
+    // A long .srt in one request would outrun the model's output limit and come back cut short: a few hundred cues at
+    // a time, each request numbered from 1 on its own.
+    const batches = Array.from({ length: Math.ceil(cues.length / TRANSLATE_BATCH) }, (_, index) =>
+      cues.slice(index * TRANSLATE_BATCH, (index + 1) * TRANSLATE_BATCH),
+    );
     const queue = [...codes];
     let finished = 0;
 
@@ -787,8 +810,17 @@ export default function App() {
         let result: Translation;
         try {
           const target = `Target language: ${languageName(code, 'en')} (${code})`;
-          const reply = await window.api.translate(`${target}\n\n${lines}`, prompts.translate);
-          const texts = fromNumbered(reply, cues.length);
+          let texts: string[] | null = [];
+          for (const batch of batches) {
+            if (stopped()) return;
+            const reply = await window.api.translate(`${target}\n\n${numberedLines(batch)}`, prompts.translate);
+            const translated = fromNumbered(reply, batch.length);
+            if (translated === null) {
+              texts = null;
+              break;
+            }
+            texts.push(...translated);
+          }
           result =
             texts === null
               ? { state: 'failed', error: s.error.translationBroken }
@@ -812,7 +844,7 @@ export default function App() {
 
   // The speech language is the original's own: a translation into it, left from another choice, is not offered.
   const doneTranslations = Object.entries(translations).flatMap(([code, each]) =>
-    each.state === 'done' && code !== language ? [{ code, srt: each.srt }] : [],
+    each.state === 'done' && code !== original ? [{ code, srt: each.srt }] : [],
   );
 
   /** Every finished language into one folder, named the way YouTube expects a subtitle track: `video.de.srt`. */
@@ -820,7 +852,7 @@ export default function App() {
     try {
       // The original goes with them, so one click hands over the whole set; without a known language it has no code.
       const saved = await window.api.saveFiles([
-        { name: language === null ? `${baseName}.srt` : `${baseName}.${language}.srt`, text: subtitles },
+        { name: original === null ? `${baseName}.srt` : `${baseName}.${original}.srt`, text: subtitles },
         ...doneTranslations.map(({ code, srt }) => ({ name: `${baseName}.${code}.srt`, text: srt })),
       ]);
       if (saved !== null) toast.success(s.toast.savedFiles(saved));
@@ -943,7 +975,7 @@ export default function App() {
   };
 
   // Every row the list shows: the languages the settings ask for, and any finished before the settings changed.
-  const rows = [...new Set([...targets, ...Object.keys(translations)])].filter((code) => code !== language);
+  const rows = [...new Set([...targets, ...Object.keys(translations)])].filter((code) => code !== original);
 
   /** Somewhere up the trail; a translation left open is closed on the way, so the list is what comes back. */
   const go = (to: View): void => {
@@ -967,7 +999,9 @@ export default function App() {
             ]
           : [];
 
-  const showCard = files.length > 0 && fresh; // the history steps aside while the list shows the picked files
+  // The history steps aside while the list shows the picked files. With the history off, a run that stopped or
+  // failed before any text keeps the list on screen: nothing else would show what «Транскрибувати» is about to take.
+  const showCard = files.length > 0 && (fresh || (!keepHistory && stage === 'pick'));
 
   // The list scrolls once it runs out of window; the zone above it keeps its size.
   const dropZone: ReactNode = (
@@ -1023,7 +1057,7 @@ export default function App() {
   // The files a run was asked for, in the space between the drop zone and the pill.
   // A run of several files is one row: the first name, how many came with it, and every path in the tooltip.
   const recent: ReactNode = history.length > 0 && !showCard && (
-    <div className="flex flex-col gap-1 pt-7">
+    <div className="my-auto flex flex-col gap-1 pt-7">
       <span className="px-3 text-[11.5px] text-muted-foreground/70">{s.ui.recent}</span>
       {history.map((entry) => (
         <div key={entryKey(entry)} className="group flex items-center rounded-lg transition-colors hover:bg-muted/60">
@@ -1127,11 +1161,12 @@ export default function App() {
     >
       {stage === 'pick' ? (
         // Two equal halves around the zone keep it in the middle; the history sits in the lower one, above the pill.
-        // pt-14 clears the top bar and pb-24 the pill: a long file list may take everything in between.
-        <div className="absolute inset-0 flex flex-col items-center px-6 pt-14 pb-24">
+        // pt-14 clears the top bar and pb-24 the pill, pb-33 the progress block over it too (the model loading):
+        // a long file list may take everything in between. The history scrolls rather than slide under them.
+        <div className={cn('absolute inset-0 flex flex-col items-center px-6 pt-14', bar ? 'pb-33' : 'pb-24')}>
           <div className="flex-1" />
           {dropZone}
-          <div className="flex w-120 max-w-full flex-1 flex-col justify-center">{recent}</div>
+          <div className="flex min-h-0 w-120 max-w-full flex-1 flex-col overflow-y-auto">{recent}</div>
         </div>
       ) : (
         // The text scrolls inside its own panel: the top bar, the pill and the progress block stay put.
@@ -1221,7 +1256,7 @@ export default function App() {
               // a finished one opens as its own .srt, the original goes back to the subtitles screen.
               <div className={cn(panelClass, 'px-3 py-3')}>
                 {listRow({
-                  name: language === null ? s.translation.original : languageName(language, uiLang),
+                  name: original === null ? s.translation.original : languageName(original, uiLang),
                   status: `${s.translation.originalNote} · ${s.cues(countCues(subtitles))}`,
                   onClick: () => go('subtitles'),
                 })}
@@ -1536,7 +1571,10 @@ export default function App() {
                         'text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none',
                         language === value && 'font-medium text-foreground',
                       )}
-                      onClick={() => setLanguage(value)}
+                      onClick={() => {
+                        setLanguage(value);
+                        setUnknownLang(false);
+                      }}
                     >
                       {label}
                     </button>

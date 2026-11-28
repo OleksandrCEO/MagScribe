@@ -30,8 +30,18 @@ const moved = <T,>(list: T[], from: number, to: number): T[] => {
 };
 
 // `step` is one row and the gap under it, `height` the row alone, both measured when the drag starts: every row is
-// as tall as the first.
-type Drag = { from: number; to: number; dy: number; startY: number; step: number; height: number };
+// as tall as the first. `y` is where the pointer is now, and `scroll` where the list was scrolled at the start: the
+// wheel may scroll it mid-drag, and the row has to stay under the pointer.
+type Drag = {
+  from: number;
+  to: number;
+  dy: number;
+  startY: number;
+  y: number;
+  scroll: number;
+  step: number;
+  height: number;
+};
 
 type Props = { s: Strings; files: SelectedFile[]; onChange: (files: SelectedFile[]) => void };
 
@@ -42,6 +52,7 @@ type Props = { s: Strings; files: SelectedFile[]; onChange: (files: SelectedFile
 export function FileList({ s, files, onChange }: Props) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const refocus = useRef<string | null>(null); // the row Alt+arrow moved: moving its node in the DOM drops focus
   const sortable = files.length > 1;
 
@@ -58,14 +69,16 @@ export function FileList({ s, files, onChange }: Props) {
     if (first === undefined || second === undefined) return;
     const step = second.offsetTop - first.offsetTop;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ from: index, to: index, dy: 0, startY: event.clientY, step, height: first.offsetHeight });
+    const [y, scroll] = [event.clientY, scroller.current?.scrollTop ?? 0];
+    setDrag({ from: index, to: index, dy: 0, startY: y, y, scroll, step, height: first.offsetHeight });
   };
 
-  const follow = (event: PointerEvent<HTMLDivElement>): void => {
+  /** Moves the dragged row to the pointer at `y`, counting what the list has scrolled since the drag began. */
+  const follow = (y: number): void => {
     if (drag === null) return;
-    const dy = event.clientY - drag.startY;
+    const dy = y - drag.startY + (scroller.current?.scrollTop ?? 0) - drag.scroll;
     const to = Math.min(files.length - 1, Math.max(0, drag.from + Math.round(dy / drag.step)));
-    setDrag({ ...drag, dy, to });
+    setDrag({ ...drag, y, dy, to });
   };
 
   // Both at once: the rows are at their new places in the same frame their shifts are dropped, so nothing jumps.
@@ -93,7 +106,7 @@ export function FileList({ s, files, onChange }: Props) {
 
   return (
     // As tall as the window leaves it (the screen's flex column shrinks it), then it scrolls.
-    <div className="min-h-0 overflow-y-auto scrollbar-inset">
+    <div ref={scroller} className="min-h-0 overflow-y-auto scrollbar-inset" onScroll={() => follow(drag?.y ?? 0)}>
       <div ref={list} className="relative flex flex-col gap-1.5">
         {files.map((file, index) => {
           const dragged = drag?.from === index;
@@ -112,7 +125,7 @@ export function FileList({ s, files, onChange }: Props) {
               )}
               style={{ transform: `translateY(${dragged ? drag.dy : shift(index)}px)` }}
               onPointerDown={(event) => begin(event, index)}
-              onPointerMove={follow}
+              onPointerMove={(event) => follow(event.clientY)}
               onPointerUp={end}
               onPointerCancel={end}
               onKeyDown={(event) => nudge(event, index)}

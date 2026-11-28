@@ -5,7 +5,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import type { Decoded, ExportedAudio } from './preload';
 import { t } from './i18n';
-import { BYTES_PER_SECOND, fitsInMemory, SAMPLE_RATE } from './pcm';
+import { BYTES_PER_SECOND, fitsInMemory, memoryBudget, SAMPLE_RATE } from './pcm';
 import { parseClock } from './subtitles';
 import { findOnPath } from './executables';
 
@@ -45,7 +45,8 @@ export const cancelFfmpeg = (): void => {
 const runFfmpeg = (
   args: string[],
   onProgress?: OnProgress,
-  onData?: (chunk: Buffer) => void,
+  // Returning a message aborts the run with it, as `onDuration` below does.
+  onData?: (chunk: Buffer) => string | null | void,
   skip = 0, // seconds seeked past before decoding, so the percentage counts what is left and not the whole file
   // Called once, as soon as ffmpeg prints the length of the input. Returning a message aborts the run with it:
   // this is where a decode too big for the machine is turned down, before any of it is in memory.
@@ -71,7 +72,14 @@ const runFfmpeg = (
     let pendingLine = '';
     let duration = 0;
 
-    ffmpeg.stdout.on('data', (chunk: Buffer) => onData?.(chunk));
+    // Either hook may turn the run down: ffmpeg is killed (`close` clears the slot), rejecting twice is a no-op.
+    const refuse = (refusal: string | null | void): boolean => {
+      if (!refusal) return false;
+      ffmpeg.kill();
+      reject(new Error(refusal));
+      return true;
+    };
+    ffmpeg.stdout.on('data', (chunk: Buffer) => refuse(onData?.(chunk)));
     // An ffmpeg that dies mid-input breaks the pipe; `close` below reports why, the EPIPE itself must not throw.
     ffmpeg.stdin.on('error', () => undefined);
     if (input) ffmpeg.stdin.end(input);
@@ -83,12 +91,7 @@ const runFfmpeg = (
         const time = /^out_time_us=(\d+)/.exec(line);
         if (clock) {
           duration = parseClock(clock[1]);
-          const refusal = onDuration?.(duration);
-          if (refusal) {
-            ffmpeg.kill(); // `close` clears the slot; rejecting twice is a no-op
-            reject(new Error(refusal));
-            return;
-          }
+          if (refuse(onDuration?.(duration))) return;
         }
         else if (time) {
           const span = duration - skip;
@@ -119,6 +122,10 @@ const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1);
 
 export const extractAudio = async (filePath: string, onProgress?: OnProgress, from = 0): Promise<Decoded> => {
   let duration = 0; // the container's own length, as ffmpeg's banner gives it
+  const budget = memoryBudget(process.platform, os.freemem(), os.totalmem());
+  const refusal = (seconds: number): string | null =>
+    fitsInMemory(seconds, budget) ? null : t().error.tooLongForMemory(gb(seconds * BYTES_PER_SECOND * 2), gb(budget));
+  let decoded = 0; // bytes so far: a stream without a `Duration:` (MediaRecorder's webm) is measured as it comes
   // ponytail: the whole track is buffered in RAM (~230 MB per hour); stream it to disk if long files start to hurt
   const chunks: Buffer[] = [];
   // -vn: video streams would only slow the decode down. -ss ahead of -i seeks on the input, which is the fast one,
@@ -129,15 +136,17 @@ export const extractAudio = async (filePath: string, onProgress?: OnProgress, fr
     ['-protocol_whitelist', 'file', ...(from > 0 ? ['-ss', String(from)] : []), '-i', filePath, '-vn', '-ac', '1',
       '-ar', String(SAMPLE_RATE), '-f', 'f32le', 'pipe:1'],
     onProgress,
-    (chunk) => chunks.push(chunk),
+    (chunk) => {
+      chunks.push(chunk);
+      decoded += chunk.length;
+      return refusal(decoded / BYTES_PER_SECOND);
+    },
     from,
     // ffmpeg reports the length of the whole file even when seeking past part of it, so a resumed run is
     // measured by what is actually left to decode.
     (seconds) => {
       duration = seconds;
-      const left = Math.max(0, seconds - from);
-      if (fitsInMemory(left, os.freemem())) return null;
-      return t().error.tooLongForMemory(gb(left * BYTES_PER_SECOND * 2), gb(os.freemem()));
+      return refusal(Math.max(0, seconds - from));
     },
   );
 
@@ -203,7 +212,7 @@ export const encodeOpus = async (samples: Float32Array): Promise<Uint8Array<Arra
     ['-f', 'f32le', '-ar', String(SAMPLE_RATE), '-ac', '1', '-i', 'pipe:0',
       '-c:a', 'libopus', '-b:a', '24k', '-f', 'ogg', 'pipe:1'],
     undefined,
-    (chunk) => chunks.push(chunk),
+    (chunk) => void chunks.push(chunk),
     0,
     undefined,
     new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength),
@@ -216,12 +225,18 @@ export const exportAudio = async (filePath: string, onProgress?: OnProgress): Pr
   discardExport();
   // A private directory (0700) rather than a predictable name in a world-readable /tmp: the recording is the
   // user's, and `-y` would happily follow a symlink someone else put there first.
-  const target = path.join(fs.mkdtempSync(path.join(app.getPath('temp'), EXPORT_PREFIX)), 'export.ogg');
-  // ponytail: 64 kbps is plenty for speech and passable for music; raise it if the export is meant for listening
-  await runFfmpeg(
-    ['-protocol_whitelist', 'file', '-y', '-i', filePath, '-vn', '-c:a', 'libopus', '-b:a', '64k', target],
-    onProgress,
-  );
+  const folder = fs.mkdtempSync(path.join(app.getPath('temp'), EXPORT_PREFIX));
+  const target = path.join(folder, 'export.ogg');
+  try {
+    // ponytail: 64 kbps is plenty for speech and passable for music; raise it if the export is meant for listening
+    await runFfmpeg(
+      ['-protocol_whitelist', 'file', '-y', '-i', filePath, '-vn', '-c:a', 'libopus', '-b:a', '64k', target],
+      onProgress,
+    );
+  } catch (error) {
+    fs.rmSync(folder, { recursive: true, force: true }); // stopped or failed: half a track is nobody's
+    throw error;
+  }
   lastExport = target;
 
   const { size } = await fs.promises.stat(target);

@@ -149,6 +149,25 @@ export const keyFor = ({ apis, keys }: StoredApis, role: ApiRole): string | null
   Object.hasOwn(keys, apis[role].baseUrl) ? keys[apis[role].baseUrl] : null;
 
 /** The body of a chat completion: the instruction as the system message, the transcript as the user's. */
+/** A reply body as text, refused once it passes `max` bytes: content-length is optional, and it may lie. */
+export const readCapped = async (body: ReadableStream<Uint8Array> | null, max: number): Promise<string> => {
+  if (body === null) return '';
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.length;
+    if (size > max) {
+      await reader.cancel();
+      throw new Error(t().error.replyTooBig);
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+};
+
 export const chatRequest = (model: string, prompt: string, input: string) => ({
   model,
   messages: [

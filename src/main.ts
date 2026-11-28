@@ -42,7 +42,14 @@ import {
 import { MODEL_IDS, type ModelId } from './models';
 import { LINKS, type LinkId } from './links';
 import { loginShellPath } from './executables';
-import { AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, TEXT_EXTENSIONS, VIDEO_EXTENSIONS } from './formats';
+import {
+  AUDIO_EXTENSIONS,
+  kindOf,
+  SUBTITLE_EXTENSIONS,
+  TEXT_EXTENSIONS,
+  VIDEO_EXTENSIONS,
+  type FileKind,
+} from './formats';
 import { handleSquirrel } from './squirrel';
 
 // The window is served on a standard, secure scheme of its own rather than file://, so it has a real origin:
@@ -359,8 +366,15 @@ ipcMain.handle('file:select', async (): Promise<SelectedFile[]> => {
   );
 });
 
-const requirePath = (value: unknown, channel: string): string => {
-  if (typeof value !== 'string' || value.length === 0) throw new Error(`${channel} needs a file path`);
+/**
+ * A path the window sends: absolute, and a file of a kind the channel works with. The window has its paths from the
+ * dialog, a drop or the history, all checked against formats.ts; main holds it to that rather than read whatever
+ * a compromised page might name.
+ */
+const requirePath = (value: unknown, channel: string, kinds: FileKind[]): string => {
+  if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error(`${channel} needs an absolute file path`);
+  const kind = kindOf(path.basename(value));
+  if (kind === null || !kinds.includes(kind)) throw new Error(`${channel}: not a file it takes`);
   return value;
 };
 
@@ -374,7 +388,7 @@ const reportTo =
 // Both conversions stream their percentage back to the window that asked for them.
 ipcMain.handle('audio:extract', (event, filePath: unknown, from: unknown): Promise<Decoded> =>
   extractAudio(
-    requirePath(filePath, 'audio:extract'),
+    requirePath(filePath, 'audio:extract', ['media']),
     reportTo(event.sender, 'audio:progress'),
     // Where a resumed run picks up; anything that is not a sane number decodes the file from its start.
     typeof from === 'number' && Number.isFinite(from) && from > 0 ? from : 0,
@@ -382,7 +396,7 @@ ipcMain.handle('audio:extract', (event, filePath: unknown, from: unknown): Promi
 );
 
 ipcMain.handle('audio:export', (event, filePath: unknown): Promise<ExportedAudio> =>
-  exportAudio(requirePath(filePath, 'audio:export'), reportTo(event.sender, 'audio:progress')),
+  exportAudio(requirePath(filePath, 'audio:export', ['media']), reportTo(event.sender, 'audio:progress')),
 );
 
 const requireLanguage = (value: unknown, channel: string): string | null => {
@@ -426,11 +440,16 @@ ipcMain.handle('local:run', (_event, samples: unknown, language: unknown) => {
 });
 ipcMain.on('local:stop', stopLocal);
 
+// Subtitles and text the window opens as they are; a few MB is hours of subtitles, and a huge log would only freeze
+// the text panel.
+const MAX_DOCUMENT = 5 * 1024 * 1024;
+
 // Without ffmpeg the window decodes the file itself, with the browser's decoder, and for that it needs the
 // bytes. Only as far as that decoder can reasonably go: it holds the whole thing in memory at once.
 ipcMain.handle('file:bytes', async (_event, filePath: unknown): Promise<Buffer> => {
-  const target = requirePath(filePath, 'file:bytes');
+  const target = requirePath(filePath, 'file:bytes', ['media', 'subtitles', 'text']);
   const { size } = await fs.promises.stat(target);
+  if (kindOf(target) !== 'media' && size > MAX_DOCUMENT) throw new Error(t().error.documentTooBig(MAX_DOCUMENT >> 20));
   if (size > MAX_BROWSER_DECODE) throw new Error('too large to decode without ffmpeg');
   return fs.promises.readFile(target);
 });
@@ -721,6 +740,7 @@ app.on('ready', () => {
   } catch {
     return exitWith(2, process.stderr, `${t().cli.notAFile(file)}\n`);
   }
+  if (kindOf(file) !== 'media') return exitWith(2, process.stderr, `${t().cli.notMedia(file)}\n`);
   app.dock?.hide(); // a command-line run is not an app the Dock should bounce for
   runCli({ ...cli, file });
 });

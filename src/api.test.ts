@@ -7,6 +7,7 @@ import {
   parseBaseUrl,
   parseUpdate,
   readDeepgram,
+  readCapped,
   readReply,
   readSegments,
   rolesInUse,
@@ -192,4 +193,18 @@ test('readSegments takes verbose_json segments and refuses a body without them',
   assert.deepEqual(readSegments({ text: '', segments: [] }), []);
   assert.equal(readSegments({ text: 'no timestamps' }), null);
   assert.equal(readSegments(null), null);
+});
+
+const streamOf = (...chunks: string[]): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+      controller.close();
+    },
+  });
+
+test('readCapped reads a body up to the cap, whatever content-length said', async () => {
+  assert.equal(await readCapped(streamOf('при', 'віт'), 12), 'привіт');
+  await assert.rejects(readCapped(streamOf('a'.repeat(8), 'b'.repeat(8)), 12));
+  assert.equal(await readCapped(null, 12), '');
 });

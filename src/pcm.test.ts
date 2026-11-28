@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BYTES_PER_SECOND, fitsInMemory, SAMPLE_RATE, splitAtSilence, toWav } from './pcm.ts';
+import { BYTES_PER_SECOND, fitsInMemory, memoryBudget, SAMPLE_RATE, splitAtSilence, toWav } from './pcm.ts';
 
 const GB = 1024 ** 3;
 
@@ -27,6 +27,13 @@ test('what is counted is both copies, against half of what is free', () => {
 
 test('a file of no length never trips the check', () => {
   assert.equal(fitsInMemory(0, 1), true);
+});
+
+test('macOS counts half of all memory, since its free figure leaves out the cache it gives back', () => {
+  // 16 GB with ~300 MB of free pages: an hour must still fit there, and does on Linux with the same free figure.
+  assert.equal(fitsInMemory(3600, memoryBudget('darwin', 0.3 * GB, 16 * GB)), true);
+  assert.equal(memoryBudget('linux', 0.3 * GB, 16 * GB), 0.3 * GB);
+  assert.equal(memoryBudget('win32', 5 * GB, 16 * GB), 5 * GB);
 });
 
 test('splitAtSilence cuts in the pause before the limit and covers every sample', () => {

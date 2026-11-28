@@ -4,7 +4,7 @@
  */
 import { net } from 'electron';
 import { aiKey, aiSettings } from './aiSettings';
-import { errorDetail, type ApiRole } from './api';
+import { errorDetail, readCapped, type ApiRole } from './api';
 import { t } from './i18n';
 
 // A transcription uploads ten minutes of audio; the summary engine reads a whole transcript and, when it translates,
@@ -62,8 +62,7 @@ export const postApi = async (role: ApiRole, path: string, body: string | FormDa
     }
 
     if (Number(response.headers.get('content-length')) > MAX_REPLY) throw new Error(t().error.replyTooBig);
-    const text = await response.text();
-    if (text.length > MAX_REPLY) throw new Error(t().error.replyTooBig);
+    const text = await readCapped(response.body, MAX_REPLY);
     const detail = errorDetail(text);
     if (response.status === 401 || response.status === 403) throw new Error(t().error.apiKeyRejected(detail));
     if (!response.ok) throw new Error(t().error.apiFailed(response.status, detail));
