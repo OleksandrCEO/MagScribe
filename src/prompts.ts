@@ -3,10 +3,11 @@
  * shows them for editing, and the renderer cannot import a module that pulls in node:child_process.
  *
  * They are written in English on purpose: the interface may be translated one day, and the answer must follow the
- * recording, not the instruction. Hence the rule about the source language in both of them — keep it in any edit.
+ * recording, not the instruction. Hence the rule about the source language in the summary and the chapters — keep
+ * it in any edit.
  */
 
-export type AiTask = 'summary' | 'chapters';
+export type AiTask = 'summary' | 'chapters' | 'translate';
 
 export const SUMMARY_PROMPT = [
   'Below is a transcript of a video or an audio recording.',
@@ -41,14 +42,34 @@ export const CHAPTERS_PROMPT = [
   'Rely on the text alone and invent nothing. Output nothing but the list itself: no preamble, no explanations.',
 ].join('\n');
 
+// The subtitles arrive as `N. text` lines under a first line that names the language; the window puts the
+// timings back by number, so the numbering is the one thing the answer must not change.
+export const TRANSLATE_PROMPT = [
+  'Below are the numbered lines of a video\'s subtitles. The first line names the language to translate them into.',
+  'Translate every line into that language.',
+  '',
+  'Rules:',
+  '- Keep the numbering exactly: one output line per input line, with the same number, formatted "N. text".',
+  '  Never merge, split, drop or add lines, even where a sentence runs on across several of them.',
+  '- Translate the meaning the way subtitles read, short and natural, not word for word.',
+  '- Keep names, brands and terms that are not usually translated.',
+  '',
+  'Output nothing but the numbered lines: no preamble, no explanations.',
+].join('\n');
+
 export type Prompts = Record<AiTask, string>;
 
-export const DEFAULT_PROMPTS: Prompts = { summary: SUMMARY_PROMPT, chapters: CHAPTERS_PROMPT };
+export const DEFAULT_PROMPTS: Prompts = {
+  summary: SUMMARY_PROMPT,
+  chapters: CHAPTERS_PROMPT,
+  translate: TRANSLATE_PROMPT,
+};
 
 /** Where an edited prompt is kept. What the settings window calls it lives in i18n.ts, keyed by the same task. */
 export const PROMPT_FIELDS: { task: AiTask; key: string }[] = [
   { task: 'summary', key: 'prompt.summary' },
   { task: 'chapters', key: 'prompt.chapters' },
+  { task: 'translate', key: 'prompt.translate' },
 ];
 
 // A prompt longer than this is a mistake, not a prompt; main refuses it and falls back to the default.

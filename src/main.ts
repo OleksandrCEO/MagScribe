@@ -474,6 +474,46 @@ ipcMain.handle('file:save', async (_event, text: unknown, suggestedName: unknown
   return true;
 });
 
+/**
+ * A folder for many files at once (the translations), opened where the last save landed. The names come from the
+ * renderer, so each must be a bare file name; a file already there is replaced only after the user says so.
+ */
+ipcMain.handle('files:save', async (_event, files: unknown): Promise<number | null> => {
+  if (!Array.isArray(files) || files.length === 0) throw new Error('files:save needs files');
+  const checked = files.map((entry: unknown) => {
+    const { name, text } = (entry ?? {}) as { name?: unknown; text?: unknown };
+    if (typeof name !== 'string' || typeof text !== 'string' || name !== path.basename(name) || /^\.*$/.test(name)) {
+      throw new Error('files:save: a file needs a bare name and text');
+    }
+    return { name, text };
+  });
+
+  const directory = readSaveDir();
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    properties: ['openDirectory', 'createDirectory'],
+    ...(directory !== null && { defaultPath: directory }),
+  });
+  if (canceled || filePaths.length === 0) return null;
+  const [folder] = filePaths;
+
+  const taken = checked.filter(({ name }) => fs.existsSync(path.join(folder, name)));
+  if (taken.length > 0) {
+    const { response } = await dialog.showMessageBox({
+      type: 'question',
+      buttons: [t().filesDialog.replace, t().filesDialog.cancel],
+      defaultId: 1,
+      cancelId: 1,
+      message: t().filesDialog.title(taken.length),
+      detail: taken.map(({ name }) => name).join('\n'),
+    });
+    if (response !== 0) return null;
+  }
+
+  for (const { name, text } of checked) await fs.promises.writeFile(path.join(folder, name), text, 'utf-8');
+  rememberSaveDir(path.join(folder, checked[0].name));
+  return checked.length;
+});
+
 ipcMain.handle('audio:save', async (_event, fromPath: unknown, suggestedName: unknown): Promise<boolean> => {
   // Only the track we just produced may be copied out — the renderer never gets to name arbitrary sources.
   if (typeof fromPath !== 'string' || !isExport(fromPath)) throw new Error('audio:save: unknown source file');

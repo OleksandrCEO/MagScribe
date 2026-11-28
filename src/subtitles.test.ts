@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseClock, timecode, toSegments, toSrt, toTimedText, wordsToLines } from './subtitles.ts';
+import {
+  fromNumbered,
+  numberedLines,
+  parseClock,
+  srtCues,
+  timecode,
+  toSegments,
+  toSrt,
+  toTimedText,
+  withTexts,
+  wordsToLines,
+} from './subtitles.ts';
 import { STRINGS } from './i18n.ts';
 
 // Everything here is a pure function over numbers and strings: no media file, no model, no fixtures. These are
@@ -137,4 +148,27 @@ test('wordsToLines keeps a line within the time and length limits', () => {
     assert.ok(text.length <= 80, `${text.length} chars`);
   }
   assert.equal(lines.map(({ text }) => text).join(' '), words.map(({ text }) => text).join(' '));
+});
+
+test('a translation keeps every timing and replaces only the words', () => {
+  const srt = toSrt([
+    { start: 0, end: 1.5, text: 'Привіт' },
+    { start: 2, end: 3, text: 'Як справи?' },
+  ]);
+  const cues = srtCues(srt.replace(/\n/g, '\r\n')); // edited on Windows or not, the same cues
+  assert.equal(numberedLines(cues), '1. Привіт\n2. Як справи?');
+
+  const texts = fromNumbered('1. Hello\n2) How are you?\n', cues.length);
+  assert.deepEqual(texts, ['Hello', 'How are you?']);
+  assert.equal(
+    withTexts(cues, texts ?? []),
+    '1\n00:00:00,000 --> 00:00:01,500\nHello\n\n2\n00:00:02,000 --> 00:00:03,000\nHow are you?\n',
+  );
+});
+
+test('a reply that lost, merged or added a line is refused', () => {
+  assert.equal(fromNumbered('1. Hello', 2), null);
+  assert.equal(fromNumbered('1. Hello\n3. You', 2), null);
+  assert.equal(fromNumbered('1. Hello\n2. You\n3. Extra', 2), null);
+  assert.deepEqual(fromNumbered('Here you go:\n1. 3. item\n2. You', 2), ['3. item', 'You']);
 });

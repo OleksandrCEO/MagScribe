@@ -82,3 +82,41 @@ export const parseClock = (clock: string): number => {
 /** What the chapter prompt reads: one `[timecode] речення` per line. */
 export const toTimedText = (segments: Segment[]): string =>
   segments.map(({ start, text }) => `[${timecode(start)}] ${text}`).join('\n');
+
+/** One block of an .srt: its number and timing lines as they stand, and the text under them on one line. */
+export type Cue = { head: string; text: string };
+
+/**
+ * The .srt as it stands in the panel, edits included, which is why a translation starts here rather than from the
+ * segments: a name fixed by hand must reach every language.
+ */
+export const srtCues = (srt: string): Cue[] =>
+  srt
+    .split(/\r?\n[ \t]*\r?\n/)
+    .map((block) => block.trim())
+    .filter((block) => block !== '')
+    .map((block) => {
+      const lines = block.split(/\r?\n/);
+      return { head: lines.slice(0, 2).join('\n'), text: lines.slice(2).join(' ').trim() };
+    });
+
+/** What the translation prompt reads: `N. text`, one cue per line. */
+export const numberedLines = (cues: Cue[]): string => cues.map(({ text }, index) => `${index + 1}. ${text}`).join('\n');
+
+/**
+ * The model's answer back as one text per cue, or null unless it holds every number from 1 to `count` and no
+ * other: a line lost or merged would shift every subtitle after it onto the wrong timing.
+ */
+export const fromNumbered = (reply: string, count: number): string[] | null => {
+  const texts = new Map<number, string>();
+  for (const line of reply.split('\n')) {
+    const match = /^\s*(\d+)[.)]\s*(.*)$/.exec(line);
+    if (match) texts.set(Number(match[1]), match[2].trim());
+  }
+  const ordered = Array.from({ length: count }, (_, index) => texts.get(index + 1));
+  return texts.size === count && ordered.every((text) => text !== undefined) ? (ordered as string[]) : null;
+};
+
+/** The same cues, the same timings, other words. */
+export const withTexts = (cues: Cue[], texts: string[]): string =>
+  `${cues.map(({ head }, index) => `${head}\n${texts[index]}`).join('\n\n')}\n`;

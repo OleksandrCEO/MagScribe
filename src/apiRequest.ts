@@ -7,18 +7,20 @@ import { aiKey, aiSettings } from './aiSettings';
 import { errorDetail, type ApiRole } from './api';
 import { t } from './i18n';
 
-// A summary reads the whole transcript, a transcription uploads ten minutes of audio: either is a long wait.
-export const TIMEOUT_MS = 300_000;
+// A transcription uploads ten minutes of audio; the summary engine reads a whole transcript and, when it translates,
+// writes as much as it reads — an hour and a half of subtitles is many minutes at a model's pace. The cap only
+// catches a run that hangs, and the stop button is there for one the user gives up on.
+export const TIMEOUT_MS: Record<ApiRole, number> = { speech: 300_000, summary: 1_200_000 };
 // A summary is a few kilobytes and a verbose_json for ten minutes a few hundred; anything near this is broken.
 const MAX_REPLY = 8 * 1024 * 1024;
 
-// The window runs one task at a time (`job` is a single union), so one handle is all the cancelling needs.
-let request: AbortController | null = null;
+// The window runs one task at a time, but a translation is several requests at once (one per language).
+const requests = new Set<AbortController>();
 
-/** Drops the request in flight, if any; its caller rejects and the window ignores that. */
+/** Drops every request in flight, if any; their callers reject and the window ignores that. */
 export const cancelApi = (): void => {
-  request?.abort();
-  request = null;
+  for (const request of requests) request.abort();
+  requests.clear();
 };
 
 /**
@@ -33,9 +35,9 @@ export const postApi = async (role: ApiRole, path: string, body: string | FormDa
   // Deepgram takes the key as `Token`; everything OpenAI-compatible as `Bearer`.
   const scheme = role === 'speech' && settings.speech === 'deepgram' ? 'Token' : 'Bearer';
   const cancel = new AbortController();
-  request = cancel; // before the key is read, so a stop in the meantime still aborts the request below
+  requests.add(cancel); // before the key is read, so a stop in the meantime still aborts the request below
   const key = await aiKey(role);
-  const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(TIMEOUT_MS)]);
+  const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(TIMEOUT_MS[role])]);
 
   try {
     let response: Response;
@@ -74,10 +76,10 @@ export const postApi = async (role: ApiRole, path: string, body: string | FormDa
   } catch (error) {
     // A stop rejects too, and the window drops that one unread; only the timeout needs words.
     if (signal.aborted && !cancel.signal.aborted) {
-      throw new Error(t().error.apiTimeout(TIMEOUT_MS / 1000), { cause: error });
+      throw new Error(t().error.apiTimeout(TIMEOUT_MS[role] / 1000), { cause: error });
     }
     throw error;
   } finally {
-    if (request === cancel) request = null;
+    requests.delete(cancel);
   }
 };

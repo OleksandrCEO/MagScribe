@@ -26,7 +26,7 @@ import {
 import { formatSize, LANG_NAMES, UI_LANGS, type Strings, type UiLang } from '@/i18n';
 import { MODEL_IDS, MODELS, type ModelId, type ModelState } from '@/models';
 import type { LinkId } from '@/links';
-import { DEFAULT_PROMPTS, PROMPT_FIELDS, type Prompts } from '@/prompts';
+import { DEFAULT_PROMPTS, PROMPT_FIELDS, type AiTask, type Prompts } from '@/prompts';
 import { DEEPGRAM, LOCAL, SUMMARY_PROVIDERS, type Provider } from '@/providers';
 import { cn } from 'cn';
 
@@ -70,6 +70,40 @@ export const readPrompts = (): Prompts =>
 
 export const writePrompts = (prompts: Prompts): void => {
   for (const { task, key } of PROMPT_FIELDS) writeSetting(key, prompts[task]);
+};
+
+/**
+ * What the subtitles can be translated into: the languages of a typical YouTube translation list, codes as YouTube
+ * takes them for a subtitle track. More can be added here; a stored choice keeps working, since it is filtered by it.
+ */
+export const TRANSLATE_LANGS = [
+  'en', 'uk', 'ru', 'es', 'pt', 'fr', 'de', 'it', 'pl', 'nl', 'sv', 'no', 'da', 'fi', 'is', 'cs', 'tr', 'ar', 'hi',
+  'id', 'ja', 'ko', 'zh-Hans',
+];
+
+// Every language on the list, the ones ticked below it, or off. Every language is the default: the button is
+// there to save a routine, so the fewest clicks give the fullest result.
+export const TRANSLATE_MODES = ['all', 'pick', 'off'] as const;
+export type TranslateMode = (typeof TRANSLATE_MODES)[number];
+export const TRANSLATE_MODE_KEY = 'translate.mode';
+const TRANSLATE_KEY = 'translate.langs';
+
+/** The languages ticked for `pick`, in the list's own order; all of them until something was unticked. */
+export const readTranslateLangs = (): string[] => {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(TRANSLATE_KEY) ?? 'null');
+    return Array.isArray(saved) ? TRANSLATE_LANGS.filter((code) => saved.includes(code)) : TRANSLATE_LANGS;
+  } catch {
+    return TRANSLATE_LANGS;
+  }
+};
+
+export const writeTranslateLangs = (codes: string[]): void => writeSetting(TRANSLATE_KEY, JSON.stringify(codes));
+
+/** «Німецька», «German»: the language's name in the interface's language, from the browser's own data. */
+export const languageName = (code: string, lang: UiLang): string => {
+  const name = new Intl.DisplayNames([lang], { type: 'language' }).of(code) ?? code;
+  return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
 };
 
 /**
@@ -786,6 +820,10 @@ type SettingsProps = {
   download: PickerProps['download'];
   prompts: Prompts;
   onPrompts: (prompts: Prompts) => void;
+  translateMode: TranslateMode;
+  onTranslateMode: (mode: TranslateMode) => void;
+  translateLangs: string[];
+  onTranslateLangs: (codes: string[]) => void;
   onClose: () => void;
 };
 
@@ -803,8 +841,50 @@ export function SettingsDialog({
   download,
   prompts,
   onPrompts,
+  translateMode,
+  onTranslateMode,
+  translateLangs,
+  onTranslateLangs,
   onClose,
 }: SettingsProps) {
+  // Sorted by the name the reader sees, which is a different order in each interface language.
+  const languages = TRANSLATE_LANGS.map((code) => ({ code, name: languageName(code, lang) })).sort((a, b) =>
+    a.name.localeCompare(b.name, lang),
+  );
+  // One instruction to edit; the translation's comes last, under its own section, and only while it is on.
+  const promptField = (task: AiTask): ReactNode => (
+    <div key={task} className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[13px] font-medium">{s.settings.prompt[task]}</span>
+        {/* Nothing to reset while the text is still ours, so the button only shows up once it is not. */}
+        {prompts[task] !== DEFAULT_PROMPTS[task] && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="-my-1 text-muted-foreground"
+            onClick={() => onPrompts({ ...prompts, [task]: DEFAULT_PROMPTS[task] })}
+          >
+            {s.settings.reset}
+          </Button>
+        )}
+      </div>
+      <Textarea
+        value={prompts[task]}
+        spellCheck={false}
+        onChange={(event) => onPrompts({ ...prompts, [task]: event.target.value })}
+        className={cn(
+          // Grows with the text (`field-sizing: content`) up to 20 lines, then scrolls with no bar drawn.
+          'max-h-[calc(20lh+1rem+2px)] resize-none text-[12.5px] leading-[1.5]',
+          'md:text-[12.5px]',
+          'scrollbar-inset dark:bg-background',
+        )}
+      />
+    </div>
+  );
+
+  const toggle = (code: string): void =>
+    onTranslateLangs(TRANSLATE_LANGS.filter((each) => (each === code) !== translateLangs.includes(each)));
+
   return (
     <Modal open={open} title={s.ui.settings} close={s.ui.close} onClose={onClose}>
       <div className="flex flex-col gap-7">
@@ -835,38 +915,72 @@ export function SettingsDialog({
             />
           }
           prompts={
-            <div className="flex flex-col gap-4">
-              <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.promptsHint}</p>
+            // Two sections: the instructions, then the translation with its own instruction last.
+            <div className="flex flex-col gap-7">
+              <div className="flex flex-col gap-4">
+                <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.promptsHint}</p>
 
-              {PROMPT_FIELDS.map(({ task }) => (
-                <div key={task} className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[13px] font-medium">{s.settings.prompt[task]}</span>
-                    {/* Nothing to reset while the text is still ours, so the button only shows up once it is not. */}
-                    {prompts[task] !== DEFAULT_PROMPTS[task] && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        className="-my-1 text-muted-foreground"
-                        onClick={() => onPrompts({ ...prompts, [task]: DEFAULT_PROMPTS[task] })}
-                      >
-                        {s.settings.reset}
-                      </Button>
-                    )}
+                {PROMPT_FIELDS.filter(({ task }) => task !== 'translate').map(({ task }) => promptField(task))}
+              </div>
+
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[13px] font-medium">{s.settings.translate}</span>
+                    <Choice
+                      value={translateMode}
+                      options={TRANSLATE_MODES.map((value) => ({ value, label: s.settings.translateModes[value] }))}
+                      onChange={onTranslateMode}
+                    />
                   </div>
-                  <Textarea
-                    value={prompts[task]}
-                    spellCheck={false}
-                    onChange={(event) => onPrompts({ ...prompts, [task]: event.target.value })}
-                    className={cn(
-                      // Grows with the text (`field-sizing: content`) up to 20 lines, then scrolls with no bar drawn.
-                      'max-h-[calc(20lh+1rem+2px)] resize-none text-[12.5px] leading-[1.5]',
-                      'md:text-[12.5px]',
-                      'scrollbar-inset dark:bg-background',
-                    )}
-                  />
+                  <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.translateHint}</p>
+                  {translateMode === 'pick' && (
+                    <>
+                      {/* Every chip keeps its size: a ticked one is filled, an unticked one only outlined and dimmed,
+                          so nothing shifts in the rows when a language is switched. */}
+                      <div className="flex flex-wrap gap-1">
+                        {languages.map(({ code, name }) => (
+                          <Button
+                            key={code}
+                            variant="ghost"
+                            size="xs"
+                            aria-pressed={translateLangs.includes(code)}
+                            className={cn(
+                              'rounded-[7px] border px-2.5',
+                              translateLangs.includes(code)
+                                ? 'border-transparent bg-muted text-foreground hover:bg-muted/70'
+                                : 'border-dashed text-muted-foreground/70 hover:text-foreground',
+                            )}
+                            onClick={() => toggle(code)}
+                          >
+                            {name}
+                          </Button>
+                        ))}
+                      </div>
+                      <div className="flex gap-1 self-end">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          className="text-muted-foreground"
+                          onClick={() => onTranslateLangs(TRANSLATE_LANGS)}
+                        >
+                          {s.settings.pickAll}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          className="text-muted-foreground"
+                          onClick={() => onTranslateLangs([])}
+                        >
+                          {s.settings.pickNone}
+                        </Button>
+                      </div>
+                    </>
+                  )}
                 </div>
-              ))}
+
+                {translateMode !== 'off' && promptField('translate')}
+              </div>
             </div>
           }
         />

@@ -35,6 +35,7 @@ const uk = {
   words: (n: number): string => `${n} ${plural(n, 'слово', 'слова', 'слів')}`,
   cues: (n: number): string => `${n} ${plural(n, 'репліка', 'репліки', 'реплік')}`,
   chapters: (n: number): string => `${n} ${plural(n, 'розділ', 'розділи', 'розділів')}`,
+  languages: (n: number): string => `${n} ${plural(n, 'мова', 'мови', 'мов')}`,
 
   ui: {
     settings: 'Налаштування',
@@ -68,6 +69,7 @@ const uk = {
     subtitles: 'Субтитри',
     summary: 'Конспект',
     chapters: 'Таймкоди',
+    translations: 'Переклад',
     audio: 'Аудіо',
     conversion: 'Конвертація',
     transcription: 'Транскрибація',
@@ -79,6 +81,7 @@ const uk = {
     transcribing: 'Транскрибація',
     summary: 'Готую конспект',
     chapters: 'Готую таймкоди',
+    translating: (done: number, total: number): string => `Перекладаю · ${done} з ${total}`,
     downloading: 'Завантаження моделі',
   },
 
@@ -96,6 +99,7 @@ const uk = {
     copied: 'Скопійовано',
     clipboardRefused: 'Буфер обміну не прийняв текст',
     saved: 'Збережено',
+    savedFiles: (n: number): string => `Збережено: ${n} ${plural(n, 'файл', 'файли', 'файлів')}`,
     stopped: 'Зупинено',
     stoppedAt: (time: string): string => `Зупинено на ${time} — можна продовжити`,
     transcribed: (words: string): string => `Транскрибація завершена — ${words}`,
@@ -108,11 +112,8 @@ const uk = {
     saveSrt: 'Зберегти .srt',
     saveOgg: 'Зберегти .ogg',
     resumeFrom: (time: string): string => `Продовжити з ${time}`,
-    toText: 'До тексту',
-    text: 'Текст',
     toSubtitles: 'До субтитрів',
     subtitles: 'Субтитри',
-    toTranscript: 'До транскрипту',
     transcribe: 'Транскрибувати',
     transcribing: 'Транскрибую…',
     waitingForModel: 'Чекаю на модель…',
@@ -123,6 +124,29 @@ const uk = {
     processing: 'Готую конспект…',
     chapters: 'Таймкоди',
     chaptering: 'Готую таймкоди…',
+    translate: 'Перекласти',
+    translations: 'Переклад',
+    translating: 'Перекладаю…',
+    saveAll: 'Зберегти всі',
+  },
+
+  /** A row of the translations screen: where that language is. A finished one shows its cue count instead. */
+  translation: {
+    none: 'не перекладено',
+    original: 'Оригінал',
+    originalNote: 'оригінал',
+    queued: 'у черзі',
+    running: 'перекладається…',
+    noLanguages: 'Мови перекладу не обрано.',
+    pickLanguages: 'Обрати в налаштуваннях',
+  },
+
+  /** The native question before a folder save overwrites files that are already there. */
+  filesDialog: {
+    title: (n: number): string =>
+      `У теці вже є ${n} ${plural(n, 'такий файл', 'такі файли', 'таких файлів')}. Замінити?`,
+    replace: 'Замінити',
+    cancel: 'Скасувати',
   },
 
   /** What a saved file is called; the base name is the recording's own. */
@@ -241,7 +265,18 @@ const uk = {
     checking: 'Перевіряю…',
     checkOk: 'відповідає',
     // Keyed by task, so prompts.ts holds only the storage keys and the settings window needs no mapping.
-    prompt: { summary: 'Конспект — кнопка «Опрацювати»', chapters: 'Таймкоди — для формування розділів' },
+    prompt: {
+      summary: 'Конспект — кнопка «Опрацювати»',
+      chapters: 'Таймкоди — для формування розділів',
+      translate: 'Переклад субтитрів — кнопка «Перекласти»',
+    },
+    translate: 'Переклад субтитрів',
+    translateModes: { off: 'Вимкнено', all: 'Усі мови', pick: 'Вибрати' },
+    translateHint:
+      'Кнопка «Перекласти» на екрані субтитрів перекладає на кожну мову окремим запитом. Мову розпізнавання ' +
+      '(UK чи EN) пропускає.',
+    pickAll: 'Усі',
+    pickNone: 'Жодної',
   },
 
   /** `version` is the build, `model` the one in use, `engine` the adapter line (null while it is loading). */
@@ -279,6 +314,7 @@ const uk = {
       codex: 'Команду codex не знайдено. Встанови Codex CLI і перевір, що вона є у PATH.',
     },
     replyTooBig: 'Відповідь не вмістилася у 8 МБ',
+    translationBroken: 'Модель повернула не всі репліки — спробуйте ще раз',
     cliTimeout: (cli: string, seconds: number): string => `${cli} не вклався у ${seconds} секунд`,
     summaryOff: 'Конспект вимкнено в налаштуваннях.',
     apiBadUrl: 'Адреса API має починатися з https:// (http:// — лише для localhost) і бути без логіна та параметрів.',
@@ -329,6 +365,7 @@ const en: typeof uk = {
   words: (n: number): string => `${n} word${n === 1 ? '' : 's'}`,
   cues: (n: number): string => `${n} cue${n === 1 ? '' : 's'}`,
   chapters: (n: number): string => `${n} chapter${n === 1 ? '' : 's'}`,
+  languages: (n: number): string => `${n} language${n === 1 ? '' : 's'}`,
 
   ui: {
     settings: 'Settings',
@@ -361,6 +398,7 @@ const en: typeof uk = {
     subtitles: 'Subtitles',
     summary: 'Summary',
     chapters: 'Chapters',
+    translations: 'Translation',
     audio: 'Audio',
     conversion: 'Conversion',
     transcription: 'Transcription',
@@ -372,6 +410,7 @@ const en: typeof uk = {
     transcribing: 'Transcription',
     summary: 'Writing the summary',
     chapters: 'Writing the chapters',
+    translating: (done: number, total: number): string => `Translating · ${done} of ${total}`,
     downloading: 'Downloading the model',
   },
 
@@ -389,6 +428,7 @@ const en: typeof uk = {
     copied: 'Copied',
     clipboardRefused: 'The clipboard refused the text',
     saved: 'Saved',
+    savedFiles: (n: number): string => `Saved: ${n} file${n === 1 ? '' : 's'}`,
     stopped: 'Stopped',
     stoppedAt: (time: string): string => `Stopped at ${time} — you can carry on from there`,
     transcribed: (words: string): string => `Transcription finished — ${words}`,
@@ -401,11 +441,8 @@ const en: typeof uk = {
     saveSrt: 'Save .srt',
     saveOgg: 'Save .ogg',
     resumeFrom: (time: string): string => `Carry on from ${time}`,
-    toText: 'To the text',
-    text: 'Text',
     toSubtitles: 'To the subtitles',
     subtitles: 'Subtitles',
-    toTranscript: 'To the transcript',
     transcribe: 'Transcribe',
     transcribing: 'Transcribing…',
     waitingForModel: 'Waiting for the model…',
@@ -416,6 +453,29 @@ const en: typeof uk = {
     processing: 'Writing the summary…',
     chapters: 'Chapters',
     chaptering: 'Writing the chapters…',
+    translate: 'Translate',
+    translations: 'Translation',
+    translating: 'Translating…',
+    saveAll: 'Save all',
+  },
+
+  translation: {
+    none: 'not translated',
+    original: 'Original',
+    originalNote: 'original',
+    queued: 'queued',
+    running: 'translating…',
+    noLanguages: 'No translation languages are chosen.',
+    pickLanguages: 'Choose them in the settings',
+  },
+
+  filesDialog: {
+    title: (n: number): string =>
+      n === 1
+        ? 'The folder already holds a file of that name. Replace it?'
+        : `The folder already holds ${n} such files. Replace them?`,
+    replace: 'Replace',
+    cancel: 'Cancel',
   },
 
   file: {
@@ -527,7 +587,18 @@ const en: typeof uk = {
     check: 'Check',
     checking: 'Checking…',
     checkOk: 'answers',
-    prompt: { summary: 'Summary — the “Process” button', chapters: 'Chapters — for building the sections' },
+    prompt: {
+      summary: 'Summary — the “Process” button',
+      chapters: 'Chapters — for building the sections',
+      translate: 'Subtitle translation — the “Translate” button',
+    },
+    translate: 'Subtitle translation',
+    translateModes: { off: 'Off', all: 'All languages', pick: 'Choose' },
+    translateHint:
+      'The “Translate” button on the subtitles screen translates into each language in a request of its own. ' +
+      'The speech language (UK or EN) is skipped.',
+    pickAll: 'All',
+    pickNone: 'None',
   },
 
   about: {
@@ -561,6 +632,7 @@ const en: typeof uk = {
       codex: 'The codex command was not found. Install the Codex CLI and check that it is on PATH.',
     },
     replyTooBig: 'The answer did not fit into 8 MB',
+    translationBroken: 'The model did not return every cue — try again',
     cliTimeout: (cli: string, seconds: number): string => `${cli} did not finish within ${seconds} seconds`,
     summaryOff: 'The summary is switched off in the settings.',
     apiBadUrl: 'The API address must start with https:// (http:// only for localhost), with no login or parameters.',

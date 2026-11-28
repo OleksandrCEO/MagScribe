@@ -50,6 +50,9 @@ const api = {
     ipcRenderer.invoke('ai:run', 'summary', transcript, prompt),
   chapters: (timedTranscript: string, prompt: string): Promise<string> =>
     ipcRenderer.invoke('ai:run', 'chapters', timedTranscript, prompt),
+  // The subtitles as `N. text` lines under the language they go into; several run at once, cancelAi stops all.
+  translate: (numberedLines: string, prompt: string): Promise<string> =>
+    ipcRenderer.invoke('ai:run', 'translate', numberedLines, prompt),
   // One piece of at most API_CHUNK_S seconds to the transcription API; stopped by cancelAi.
   transcribeChunk: (samples: Float32Array, language: string | null): Promise<{ text: string; segments: Segment[] }> =>
     ipcRenderer.invoke('speech:run', samples, language),
@@ -75,6 +78,9 @@ const api = {
   // Both return false when the user cancels the save dialog.
   saveText: (text: string, suggestedName: string): Promise<boolean> =>
     ipcRenderer.invoke('file:save', text, suggestedName),
+  // Many files into one folder the user picks: how many were written, or null when the dialog was cancelled.
+  saveFiles: (files: { name: string; text: string }[]): Promise<number | null> =>
+    ipcRenderer.invoke('files:save', files),
   saveAudio: (fromPath: string, suggestedName: string): Promise<boolean> =>
     ipcRenderer.invoke('audio:save', fromPath, suggestedName),
   // Resolves false when the clipboard refused the text; the window says so instead of a false «Скопійовано».

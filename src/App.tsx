@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import {
-  ArrowLeftIcon,
   AudioLinesIcon,
   CaptionsIcon,
   ChevronDownIcon,
   ClipboardCopyIcon,
   DownloadIcon,
   FileAudioIcon,
-  FileTextIcon,
   FileVideoIcon,
   InfoIcon,
+  LanguagesIcon,
   ListOrderedIcon,
   MonitorIcon,
   MoonIcon,
@@ -35,17 +34,33 @@ import {
   AboutDialog,
   ConfirmDialog,
   LANG_KEY,
+  languageName,
   ModelPicker,
   SettingsDialog,
   SetupDialog,
   SETUP_KEY,
   readPrompts,
   readSetting,
+  readTranslateLangs,
+  TRANSLATE_LANGS,
+  TRANSLATE_MODE_KEY,
+  TRANSLATE_MODES,
   writePrompts,
   writeSetting,
+  writeTranslateLangs,
+  type TranslateMode,
 } from '@/settings';
 import { decodeInBrowser, SAMPLE_RATE } from '@/pcm';
-import { timecode, toSrt, toTimedText, type Segment } from '@/subtitles';
+import {
+  fromNumbered,
+  numberedLines,
+  srtCues,
+  timecode,
+  toSrt,
+  toTimedText,
+  withTexts,
+  type Segment,
+} from '@/subtitles';
 import { connectionLabel, type AiSettings, type SpeechEngine } from '@/api';
 import { useLocalModel } from '@/useLocalModel';
 import { useTranscribe, type Language } from '@/useTranscribe';
@@ -75,8 +90,18 @@ const themes: { value: Theme; Icon: typeof SunIcon }[] = [
 
 const THEME_VALUES = themes.map(({ value }) => value);
 
-// One run, four ways to read it. A finished run always lands on the transcript; the rest are a click away.
-type View = 'transcript' | 'subtitles' | 'summary' | 'chapters';
+// One run, five ways to read it. A finished run always lands on the transcript; the rest are a click away.
+type View = 'transcript' | 'subtitles' | 'summary' | 'chapters' | 'translations';
+
+// One language of the translations screen: waiting for its turn, with the engine, done, or refused.
+type Translation =
+  | { state: 'queued' | 'running' }
+  | { state: 'done'; srt: string }
+  | { state: 'failed'; error: string };
+
+// Languages translated at once. Each is a request of its own, so one failure costs one language; more at once
+// would only run into the API's rate limits or load the machine with CLI processes.
+const TRANSLATE_AT_ONCE = 3;
 
 type Screen = View | 'pick' | 'audio';
 
@@ -113,6 +138,30 @@ const PillButton = ({ icon, label, wide, lead, disabled, onClick }: PillProps) =
   </Button>
 );
 
+type RowProps = { key?: string; name: string; status: string; failed?: boolean; onClick?: () => void };
+
+/** A row of the translations list: the language, and where it is. Only a row with somewhere to go is a button. */
+const listRow = ({ key, name, status, failed, onClick }: RowProps): ReactNode => (
+  <button
+    key={key}
+    type="button"
+    disabled={onClick === undefined}
+    className={cn(
+      'flex w-full items-center justify-between gap-4 rounded-lg px-4 py-2.5 text-left text-[14px]',
+      'transition-colors enabled:hover:bg-muted',
+    )}
+    onClick={onClick}
+  >
+    <span>{name}</span>
+    <span
+      className={cn('min-w-0 truncate text-[12.5px]', failed ? 'text-destructive' : 'text-muted-foreground')}
+      title={failed ? status : undefined}
+    >
+      {status}
+    </span>
+  </button>
+);
+
 /** The one-line offer under the status: retry a load that failed, or ask for the model that is not there. */
 const StatusLink = ({ label, onClick }: { label: string; onClick: () => void }) => (
   <button
@@ -135,7 +184,8 @@ type Job =
   | { kind: 'reading' | 'exporting' | 'saving'; percent: number }
   // Either engine, piece by piece.
   | { kind: 'transcribing'; percent: number }
-  | { kind: 'ai'; task: AiTask }; // the summary engine: work too, and minutes of it
+  // The summary engine: work too, and minutes of it. A translation counts its languages.
+  | { kind: 'ai'; task: AiTask; done?: number; total?: number };
 
 // One block above the pill for every long wait; `value` is undefined for stages that have no percentage.
 type Bar = { label: string; value?: number };
@@ -166,6 +216,12 @@ export default function App() {
   const [elapsed, setElapsed] = useState<number | null>(null); // seconds the last finished run took
   const [summary, setSummary] = useState('');
   const [chapters, setChapters] = useState('');
+  const [translations, setTranslations] = useState<Record<string, Translation>>({}); // keyed by language code
+  const [picked, setPicked] = useState<string | null>(null); // the language open on the translations screen
+  const [translateMode, setTranslateMode] = useState<TranslateMode>(() =>
+    readSetting(TRANSLATE_MODE_KEY, TRANSLATE_MODES, 'all'),
+  );
+  const [translateLangs, setTranslateLangs] = useState<string[]>(readTranslateLangs); // ticked for `pick`
   const [view, setView] = useState<View>('transcript'); // each result has its own screen over the transcript
   const [audio, setAudio] = useState<ExportedAudio | null>(null);
   const [pending, setPending] = useState(false); // asked to transcribe before the model finished loading
@@ -238,6 +294,8 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => writePrompts(prompts), [prompts]);
+  useEffect(() => writeSetting(TRANSLATE_MODE_KEY, translateMode), [translateMode]);
+  useEffect(() => writeTranslateLangs(translateLangs), [translateLangs]);
 
   // The engine lives in main with the rest of the API settings; it can only change while the settings are open.
   useEffect(() => {
@@ -278,6 +336,8 @@ export default function App() {
     setSubtitles('');
     setSummary('');
     setChapters('');
+    setTranslations({});
+    setPicked(null);
     setView('transcript');
   };
 
@@ -505,7 +565,7 @@ export default function App() {
   };
 
   // Both stages run on the summary engine in main: a summary of the plain text, chapters of the timed lines.
-  const runAi = async (task: AiTask): Promise<void> => {
+  const runAi = async (task: 'summary' | 'chapters'): Promise<void> => {
     aiStopped.current = false;
     setJob({ kind: 'ai', task });
     try {
@@ -522,6 +582,83 @@ export default function App() {
       failWith(error);
     } finally {
       setJob((current) => (current?.kind === 'ai' ? null : current));
+    }
+  };
+
+  // The languages the button translates into; the speech language is the subtitles' own, so it is skipped.
+  const targets = (translateMode === 'all' ? TRANSLATE_LANGS : translateMode === 'pick' ? translateLangs : []).filter(
+    (code) => code !== language,
+  );
+
+  /**
+   * Every language a request of its own, a few at a time, on the summary engine. The model gets only the numbered
+   * texts of the .srt as it stands in the panel, and the timings are put back by number, so it cannot move them.
+   */
+  const translate = async (codes: string[]): Promise<void> => {
+    const cues = srtCues(subtitles);
+    if (cues.length === 0 || codes.length === 0) return;
+    const lines = numberedLines(cues);
+    const queue = [...codes];
+    let finished = 0;
+
+    aiStopped.current = false;
+    const queued: Record<string, Translation> = Object.fromEntries(codes.map((code) => [code, { state: 'queued' }]));
+    setTranslations((current) => ({ ...current, ...queued }));
+    setJob({ kind: 'ai', task: 'translate', done: 0, total: codes.length });
+
+    const worker = async (): Promise<void> => {
+      while (!aiStopped.current) {
+        const code = queue.shift();
+        if (code === undefined) return;
+        setTranslations((current) => ({ ...current, [code]: { state: 'running' } }));
+        let result: Translation;
+        try {
+          const target = `Target language: ${languageName(code, 'en')} (${code})`;
+          const reply = await window.api.translate(`${target}\n\n${lines}`, prompts.translate);
+          const texts = fromNumbered(reply, cues.length);
+          result =
+            texts === null
+              ? { state: 'failed', error: s.error.translationBroken }
+              : { state: 'done', srt: withTexts(cues, texts) };
+        } catch (error) {
+          result = { state: 'failed', error: errorText(error) };
+        }
+        if (aiStopped.current) return; // stopped while the engine was writing: the answer is not wanted any more
+        setTranslations((current) => ({ ...current, [code]: result }));
+        finished += 1;
+        setJob((current) => (current?.kind === 'ai' ? { ...current, done: finished } : current));
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: Math.min(TRANSLATE_AT_ONCE, codes.length) }, worker));
+    } finally {
+      // A stop leaves the finished languages and forgets the rest, so «Перекласти» offers them again.
+      setTranslations((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([, each]) => each.state === 'done' || each.state === 'failed'),
+        ),
+      );
+      setJob((current) => (current?.kind === 'ai' ? null : current));
+    }
+  };
+
+  // The speech language is the original's own: a translation into it, left from another choice, is not offered.
+  const doneTranslations = Object.entries(translations).flatMap(([code, each]) =>
+    each.state === 'done' && code !== language ? [{ code, srt: each.srt }] : [],
+  );
+
+  /** Every finished language into one folder, named the way YouTube expects a subtitle track: `video.de.srt`. */
+  const saveTranslations = async (): Promise<void> => {
+    try {
+      // The original goes with them, so one click hands over the whole set; without a known language it has no code.
+      const saved = await window.api.saveFiles([
+        { name: language === null ? `${baseName}.srt` : `${baseName}.${language}.srt`, text: subtitles },
+        ...doneTranslations.map(({ code, srt }) => ({ name: `${baseName}.${code}.srt`, text: srt })),
+      ]);
+      if (saved !== null) toast.success(s.toast.savedFiles(saved));
+    } catch (error) {
+      failWith(error);
     }
   };
 
@@ -559,6 +696,10 @@ export default function App() {
       case 'transcribing':
         return { label: s.job.transcribing, value: current.percent };
       case 'ai':
+        if (current.task === 'translate') {
+          const { done = 0, total = 1 } = current;
+          return { label: s.job.translating(done, total), value: (done / total) * 100 };
+        }
         return { label: current.task === 'summary' ? s.job.summary : s.job.chapters };
     }
   };
@@ -612,9 +753,50 @@ export default function App() {
   useEffect(() => {
     document.title = screenTitle ? `${screenTitle} — MagScribe` : 'MagScribe';
   }, [screenTitle]);
-  // Transcript, .srt and chapters are three editable texts; only the source differs.
-  const panelText = screen === 'subtitles' ? subtitles : screen === 'chapters' ? chapters : transcript;
-  const setPanelText = screen === 'subtitles' ? setSubtitles : screen === 'chapters' ? setChapters : setTranscript;
+  // Transcript, .srt, chapters and one translation are editable texts; only the source differs.
+  const pickedEntry = picked === null ? undefined : translations[picked];
+  const pickedSrt = pickedEntry?.state === 'done' ? pickedEntry.srt : '';
+  const showList = screen === 'translations' && pickedEntry?.state !== 'done';
+  const panelText =
+    screen === 'subtitles'
+      ? subtitles
+      : screen === 'chapters'
+        ? chapters
+        : screen === 'translations'
+          ? pickedSrt
+          : transcript;
+  const setPanelText = (text: string): void => {
+    if (screen === 'subtitles') setSubtitles(text);
+    else if (screen === 'chapters') setChapters(text);
+    else if (screen === 'translations' && picked !== null) {
+      setTranslations((current) => ({ ...current, [picked]: { state: 'done', srt: text } }));
+    } else setTranscript(text);
+  };
+
+  // Every row the list shows: the languages the settings ask for, and any finished before the settings changed.
+  const rows = [...new Set([...targets, ...Object.keys(translations)])].filter((code) => code !== language);
+
+  /** Somewhere up the trail; a translation left open is closed on the way, so the list is what comes back. */
+  const go = (to: View): void => {
+    setPicked(null);
+    setView(to);
+  };
+
+  // The way back, under the title: the screens this one was opened from, each a link.
+  const textCrumb = { label: s.screen.transcript, onClick: () => go('transcript') };
+  const subtitlesCrumb = { label: s.screen.subtitles, onClick: () => go('subtitles') };
+  const trail =
+    screen === 'subtitles' || screen === 'summary'
+      ? [textCrumb]
+      : screen === 'chapters'
+        ? [textCrumb, subtitlesCrumb]
+        : screen === 'translations'
+          ? [
+              textCrumb,
+              subtitlesCrumb,
+              ...(showList ? [] : [{ label: s.screen.translations, onClick: () => go('translations') }]),
+            ]
+          : [];
 
   const dropZone: ReactNode = (
     <div className="flex w-120 max-w-full flex-col gap-3.5">
@@ -667,6 +849,8 @@ export default function App() {
       />
     </>
   );
+
+  const aiOn = engines !== null && engines.engine !== 'off'; // the summary engine also does chapters and translations
 
   // The lead button follows what is on screen: the text leads to a summary, the .srt leads to chapters.
   const summaryButton: ReactNode = summary ? (
@@ -760,13 +944,34 @@ export default function App() {
               )}
             </div>
             <p className="mb-6 text-center text-[13px] text-muted-foreground">
+              {trail.map(({ label, onClick }) => (
+                <span key={label}>
+                  <button
+                    type="button"
+                    className={cn(
+                      'underline decoration-border underline-offset-[3px] transition-colors',
+                      'hover:text-foreground',
+                    )}
+                    onClick={onClick}
+                  >
+                    {label}
+                  </button>
+                  <span className="px-1.5" aria-hidden>
+                    ›
+                  </span>
+                </span>
+              ))}
               {screen === 'summary'
                 ? `${s.screen.summary} · ${s.words(countWords(summary))}`
                 : screen === 'subtitles'
                   ? `${s.screen.subtitles} · SRT · ${s.cues(segments.length)}`
                   : screen === 'chapters'
                     ? `${s.screen.chapters} · ${s.chapters(countChapters(chapters))}`
-                    : audio
+                    : screen === 'translations'
+                      ? showList || picked === null
+                        ? `${s.screen.translations} · ${s.languages(rows.length + 1)}`
+                        : `${languageName(picked, uiLang)} · SRT · ${s.cues(srtCues(pickedSrt).length)}`
+                      : audio
                       ? `OGG · Opus · ${formatSize(audio.size, s)}`
                       : file && `${formatSize(file.size, s)} · ${extension.toUpperCase()}`}
               {screen === 'transcript' &&
@@ -784,6 +989,40 @@ export default function App() {
             ) : screen === 'summary' ? (
               <div className={cn(panelClass, 'markdown')}>
                 <Markdown>{summary}</Markdown>
+              </div>
+            ) : showList ? (
+              // Like YouTube's own list of a video's languages: the original first, then one row per translation;
+              // a finished one opens as its own .srt, the original goes back to the subtitles screen.
+              <div className={cn(panelClass, 'px-3 py-3')}>
+                {listRow({
+                  name: language === null ? s.translation.original : languageName(language, uiLang),
+                  status: `${s.translation.originalNote} · ${s.cues(srtCues(subtitles).length)}`,
+                  onClick: () => go('subtitles'),
+                })}
+                {rows.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2 pt-8 text-[13.5px] text-muted-foreground">
+                    <span>{s.translation.noLanguages}</span>
+                    <StatusLink label={s.translation.pickLanguages} onClick={() => setDialog('settings')} />
+                  </div>
+                ) : (
+                  rows.map((code) => {
+                    const entry = translations[code];
+                    return listRow({
+                      key: code,
+                      name: languageName(code, uiLang),
+                      status:
+                        entry === undefined
+                          ? s.translation.none
+                          : entry.state === 'done'
+                            ? s.cues(srtCues(entry.srt).length)
+                            : entry.state === 'failed'
+                              ? entry.error
+                              : s.translation[entry.state],
+                      failed: entry?.state === 'failed',
+                      onClick: entry?.state === 'done' ? () => setPicked(code) : undefined,
+                    });
+                  })
+                )}
               </div>
             ) : (
               // All three are editable in place — misheard names, subtitle wording before YouTube, clumsy
@@ -986,30 +1225,60 @@ export default function App() {
                   onClick={() => startOrWait(resumeAt)}
                 />
               )}
-              {segments.length > 0 && (
+              {/* The way back from the .srt is the trail under the title, so this place goes to the translations. */}
+              {segments.length > 0 && !onSubtitles && (
                 <PillButton
-                  icon={onSubtitles ? <FileTextIcon /> : <CaptionsIcon />}
-                  label={onSubtitles ? s.pill.toText : s.pill.toSubtitles}
-                  wide={onSubtitles ? s.pill.text : s.pill.subtitles}
+                  icon={<CaptionsIcon />}
+                  label={s.pill.toSubtitles}
+                  wide={s.pill.subtitles}
                   disabled={!done}
-                  onClick={() => setView(onSubtitles ? 'transcript' : 'subtitles')}
+                  onClick={() => setView('subtitles')}
                 />
               )}
-              {engines?.engine !== 'off' && (onSubtitles ? chaptersButton : summaryButton)}
+              {onSubtitles && aiOn && translateMode !== 'off' && (
+                <PillButton
+                  icon={<LanguagesIcon />}
+                  label={Object.keys(translations).length > 0 ? s.pill.translations : s.pill.translate}
+                  disabled={!done}
+                  onClick={() => {
+                    go('translations');
+                    // The first visit starts the work; after that the button only opens the screen.
+                    if (Object.keys(translations).length === 0 && job === null) void translate(targets);
+                  }}
+                />
+              )}
+              {aiOn && (onSubtitles ? chaptersButton : summaryButton)}
             </>
           )}
-          {screen === 'chapters' && (
-            <>
-              <PillButton icon={<ArrowLeftIcon />} label={s.pill.toSubtitles} onClick={() => setView('subtitles')} />
-              {takeOut({ text: chapters, file: s.file.chapters(baseName), label: s.pill.saveTxt, lead: true })}
-            </>
-          )}
-          {screen === 'summary' && (
-            <>
-              <PillButton icon={<ArrowLeftIcon />} label={s.pill.toTranscript} onClick={() => setView('transcript')} />
-              {takeOut({ text: summary, file: s.file.summary(baseName), label: s.pill.saveTxt, lead: true })}
-            </>
-          )}
+          {screen === 'chapters' &&
+            takeOut({ text: chapters, file: s.file.chapters(baseName), label: s.pill.saveTxt, lead: true })}
+          {screen === 'summary' &&
+            takeOut({ text: summary, file: s.file.summary(baseName), label: s.pill.saveTxt, lead: true })}
+          {screen === 'translations' &&
+            (showList ? (
+              <>
+                {/* What the settings ask for and is not done yet: never started, failed, or dropped by a stop. */}
+                {targets.some((code) => translations[code]?.state !== 'done') && (
+                  <PillButton
+                    icon={<LanguagesIcon />}
+                    label={s.pill.translate}
+                    wide={job?.kind === 'ai' && job.task === 'translate' ? s.pill.translating : undefined}
+                    disabled={busy}
+                    onClick={() => void translate(targets.filter((code) => translations[code]?.state !== 'done'))}
+                  />
+                )}
+                <PillButton
+                  lead
+                  icon={<DownloadIcon />}
+                  label={s.pill.saveAll}
+                  disabled={doneTranslations.length === 0}
+                  onClick={() => void saveTranslations()}
+                />
+              </>
+            ) : (
+              picked !== null &&
+              takeOut({ text: pickedSrt, file: `${baseName}.${picked}.srt`, label: s.pill.saveSrt, lead: true })
+            ))}
           {stage === 'audio' && (
             <>
               <PillButton
@@ -1138,6 +1407,10 @@ export default function App() {
         download={modelStage === 'downloading' ? { percent: download, onCancel: cancelModel } : null}
         prompts={prompts}
         onPrompts={setPrompts}
+        translateMode={translateMode}
+        onTranslateMode={setTranslateMode}
+        translateLangs={translateLangs}
+        onTranslateLangs={setTranslateLangs}
         onClose={() => setDialog(null)}
       />
       <AboutDialog

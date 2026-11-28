@@ -5,7 +5,7 @@ import { chatRequest, readReply } from './api';
 import { cancelApi, postApi, TIMEOUT_MS } from './apiRequest';
 import { findOnPath, invocation, stopTree } from './executables';
 import { t } from './i18n';
-import { CHAPTERS_PROMPT, SUMMARY_PROMPT, type AiTask } from './prompts';
+import { CHAPTERS_PROMPT, SUMMARY_PROMPT, TRANSLATE_PROMPT, type AiTask } from './prompts';
 
 // The transcript is whatever was in the recording, so it is untrusted text that ends up inside a prompt for an
 // agent that owns tools. Two cheap fences, neither of which costs the user anything:
@@ -17,13 +17,13 @@ import { CHAPTERS_PROMPT, SUMMARY_PROMPT, type AiTask } from './prompts';
 //   stops reading the OAuth login and demands an API key, so it is not an option for a subscription user.)
 const FENCED_OFF = 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task';
 
-// The window runs one task at a time (`job` is a single union), so one handle is all the cancelling needs.
-let child: ChildProcess | null = null;
+// The window runs one task at a time, but a translation is several runs of it at once (one per language).
+const children = new Set<ChildProcess>();
 
-/** Drops the run the window gave up on — a summary or an API transcription. Safe to call when there is none. */
+/** Drops every run the window gave up on — a summary, a translation or an API transcription. Safe with none. */
 export const cancelAi = (): void => {
-  if (child !== null) stopTree(child);
-  child = null;
+  for (const child of children) stopTree(child);
+  children.clear();
   cancelApi();
 };
 
@@ -54,7 +54,7 @@ const runCli = (cli: Cli, prompt: string, input: string): Promise<string> =>
       { cwd: app.getPath('temp'), maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim },
       (error, stdout, stderr) => {
         clearTimeout(timer);
-        child = null;
+        children.delete(run);
         if (!error) {
           resolve(stdout.trim());
           return;
@@ -70,7 +70,7 @@ const runCli = (cli: Cli, prompt: string, input: string): Promise<string> =>
           return;
         }
         if (timedOut) {
-          reject(new Error(t().error.cliTimeout(cli, TIMEOUT_MS / 1000)));
+          reject(new Error(t().error.cliTimeout(cli, TIMEOUT_MS.summary / 1000)));
           return;
         }
         reject(new Error(stderr.trim() || error.message));
@@ -79,9 +79,9 @@ const runCli = (cli: Cli, prompt: string, input: string): Promise<string> =>
     const timer = setTimeout(() => {
       timedOut = true;
       stopTree(run);
-    }, TIMEOUT_MS);
+    }, TIMEOUT_MS.summary);
 
-    child = run;
+    children.add(run);
     run.stdin?.end(`${prompt}\n\n${input}`);
   });
 
@@ -102,8 +102,9 @@ const runAi = (prompt: string, input: string): Promise<string> => {
   return engine === 'api' ? runApi(prompt, input) : runCli(engine, prompt, input);
 };
 
-/** The two things the model does for us. `prompt` is the one edited in the settings window, if there is one. */
+/** The three things the model does for us. `prompt` is the one edited in the settings window, if there is one. */
 export const AI_TASKS: Record<AiTask, (transcript: string, prompt?: string) => Promise<string>> = {
   summary: (transcript, prompt) => runAi(prompt ?? SUMMARY_PROMPT, transcript),
   chapters: (timedTranscript, prompt) => runAi(prompt ?? CHAPTERS_PROMPT, timedTranscript),
+  translate: (numberedLines, prompt) => runAi(prompt ?? TRANSLATE_PROMPT, numberedLines),
 };
