@@ -13,8 +13,16 @@ export type RunHandlers = {
   onPartial: (text: string) => void;
 };
 
+/**
+ * The languages a recording can be named in: the widely spoken ones, Ukrainian and its neighbours first. Bare codes,
+ * as both Whisper and the APIs take them; a local model that does not know one detects the language itself.
+ */
+export const SPEECH_LANGS = [
+  'uk', 'en', 'ru', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'tr', 'ar', 'hi', 'zh', 'ja', 'ko',
+] as const;
+
 // null lets the model find the language itself, per piece.
-export type Language = 'uk' | 'en' | null;
+export type Language = (typeof SPEECH_LANGS)[number] | null;
 
 /** Where a piece goes, how long a piece may be, and how to drop the one in flight. */
 export type PieceEngine = {

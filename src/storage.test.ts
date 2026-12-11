@@ -84,6 +84,8 @@ test('translateTargets follows the mode and skips the original language', () => 
   assert.deepEqual(translateTargets('pick', ['uk', 'de'], 'uk'), ['de']);
   assert.deepEqual(translateTargets('all', [], null), TRANSLATE_LANGS);
   assert.deepEqual(translateTargets('off', ['de'], null), []);
+  // The speech language is a bare code; a translation's may carry a script, and it is the same language.
+  assert.equal(translateTargets('all', [], 'zh').includes('zh-Hans'), false);
 });
 
 test('parseSettings takes a map of strings and nothing else', () => {

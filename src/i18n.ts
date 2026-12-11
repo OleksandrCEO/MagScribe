@@ -27,6 +27,10 @@ export const languageName = (code: string, lang: UiLang): string => {
   return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
 };
 
+/** Codes with their names, sorted by the name the reader sees: a different order in each interface language. */
+export const byName = <T extends string>(codes: readonly T[], lang: UiLang): { code: T; name: string }[] =>
+  codes.map((code) => ({ code, name: languageName(code, lang) })).sort((a, b) => a.name.localeCompare(b.name, lang));
+
 /** 1 слово · 2 слова · 5 слів. Ukrainian needs all three, and the one-liner is cheaper than reading «1 слів». */
 const plural = (n: number, one: string, few: string, many: string): string =>
   n % 10 === 1 && n % 100 !== 11
@@ -70,12 +74,10 @@ const uk = {
 
   theme: { light: 'Світла', system: 'Як у системі', dark: 'Темна' },
 
-  /** The language of the recording, not of the interface: three bare words with a tooltip each. */
+  /** The language of the recording, not of the interface: a titled dropdown in the corner opposite the status. */
   speech: {
-    auto: 'Авто',
-    autoHint: 'Мова розпізнавання — визначити автоматично',
-    ukHint: 'Мова розпізнавання — українська',
-    enHint: 'Мова розпізнавання — англійська',
+    title: 'Мова розпізнавання',
+    auto: 'Автоматично',
   },
 
   screen: {
@@ -298,7 +300,7 @@ const uk = {
       'прибирає хрестик біля нього.',
     translateHint:
       'Кнопка «Перекласти» на екрані субтитрів перекладає на кожну мову окремим запитом. Мову розпізнавання ' +
-      '(UK чи EN) пропускає.',
+      'пропускає.',
     pickAll: 'Усі',
     pickNone: 'Жодної',
   },
@@ -432,10 +434,8 @@ const en: typeof uk = {
   theme: { light: 'Light', system: 'Follow the system', dark: 'Dark' },
 
   speech: {
-    auto: 'Auto',
-    autoHint: 'Speech language — detect it automatically',
-    ukHint: 'Speech language — Ukrainian',
-    enHint: 'Speech language — English',
+    title: 'Speech language',
+    auto: 'Automatic',
   },
 
   screen: {
@@ -651,7 +651,7 @@ const en: typeof uk = {
       'removes it.',
     translateHint:
       'The “Translate” button on the subtitles screen translates into each language in a request of its own. ' +
-      'The speech language (UK or EN) is skipped.',
+      'The speech language is skipped.',
     pickAll: 'All',
     pickNone: 'None',
   },

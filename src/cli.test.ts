@@ -49,6 +49,8 @@ test('parseCli reads files, both spellings of one, and every option', () => {
 test('parseCli refuses what it does not know', () => {
   assert.equal(typeof parseCli(['a.mp4', '--format', 'vtt']), 'string');
   assert.equal(typeof parseCli(['a.mp4', '--lang', 'toString']), 'string');
+  assert.equal(typeof parseCli(['a.mp4', '--lang', 'xx']), 'string');
+  assert.equal((parseCli(['a.mp4', '--lang', 'ru']) as CliJob).language, 'ru');
   assert.equal(typeof parseCli(['--transcribe']), 'string');
   assert.equal(typeof parseCli(['--summary']), 'string');
   assert.equal(typeof parseCli(['a.mp4', '-o']), 'string');

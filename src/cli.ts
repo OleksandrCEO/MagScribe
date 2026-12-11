@@ -8,12 +8,14 @@ import { parseArgs } from 'node:util';
 import { kindOf } from './formats.ts';
 import { TRANSLATE_LANGS } from './storage.ts';
 import { isSegment, toTimedText, type Run } from './subtitles.ts';
-import type { Language } from './transcribe';
+import { SPEECH_LANGS, type Language } from './transcribe.ts';
 
 const CLI_FORMATS = ['txt', 'srt', 'timed', 'json'] as const;
 export type CliFormat = (typeof CLI_FORMATS)[number];
 
-const LANGS: Record<string, Language> = { uk: 'uk', en: 'en', auto: null };
+/** `auto` is no language at all; anything else is a code the window offers too, or undefined. */
+const speechLang = (lang: string): Language | undefined =>
+  lang === 'auto' ? null : SPEECH_LANGS.find((code) => code === lang);
 
 export type CliJob = {
   files: string[];
@@ -42,7 +44,8 @@ export const USAGE = `Usage: magscribe <file>... [options]
   --merge         several files as one recording: the timings run on across them
   --format        txt: plain text (default), srt: subtitles, timed: lines of "[00:00] text",
                   json: the text, the segments and every result asked for, in one object
-  --lang          the language of the recording: uk (default), en, or auto to let the engine detect it
+  --lang          the language of the recording: uk (default), auto to let the engine detect it, or one of
+                  ${SPEECH_LANGS.slice(1).join(', ')}
   --summary       a summary, on the summary engine chosen in the window
   --chapters      YouTube chapters (one file, or --merge)
   --translate     the subtitles in every language the window's settings ask for
@@ -91,13 +94,14 @@ export const parseCli = (argv: string[]): CliJob | 'help' | string | null => {
   if (files.length === 0) return flags.some((flag) => values[flag] !== undefined) ? 'no file given' : null;
 
   if (!CLI_FORMATS.includes(format as CliFormat)) return `unknown --format ${String(format)}`;
-  if (typeof lang !== 'string' || !Object.hasOwn(LANGS, lang)) return `unknown --lang ${String(lang)}`;
+  const language = typeof lang === 'string' ? speechLang(lang) : undefined;
+  if (language === undefined) return `unknown --lang ${String(lang)}`;
   if (out !== undefined && (typeof out !== 'string' || out === '')) return '--out needs a folder';
   return {
     files,
     merge: isOn(values.merge),
     format: format as CliFormat,
-    language: LANGS[lang],
+    language,
     summary: isOn(values.summary),
     chapters: isOn(values.chapters),
     translate: isOn(values.translate),

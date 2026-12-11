@@ -23,13 +23,14 @@ import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
-import { formatSize, languageName, pickUiLang, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
+import { byName, formatSize, languageName, pickUiLang, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
 import { THEMES, type Decoded, type ExportedAudio, type SelectedFile, type Theme } from '@/ipc';
 import { MODELS } from '@/models';
 import type { AiTask, Prompts } from '@/prompts';
 import {
   AboutDialog,
   ConfirmDialog,
+  Dropdown,
   ModelPicker,
   popoverClass,
   SettingsDialog,
@@ -75,7 +76,7 @@ import {
 import { connectionLabel, type AiSettings } from '@/api';
 import { useLocalModel } from '@/useLocalModel';
 import { useTranslations } from '@/useTranslations';
-import { pieceEngine, transcribeInPieces, type Language } from '@/transcribe';
+import { pieceEngine, SPEECH_LANGS, transcribeInPieces, type Language } from '@/transcribe';
 import { cn } from 'cn';
 import { errorText } from '@/lib/utils';
 
@@ -215,12 +216,7 @@ export default function App() {
     forgetModel,
   } = useLocalModel(engines?.speech === 'whisper');
 
-  // The language of the recording, not of the interface: three bare words, each with a tooltip of its own.
-  const speech: { value: Language; label: string; title: string }[] = [
-    { value: null, label: s.speech.auto, title: s.speech.autoHint },
-    { value: 'uk', label: 'UK', title: s.speech.ukHint },
-    { value: 'en', label: 'EN', title: s.speech.enHint },
-  ];
+  const speechLangs = byName(SPEECH_LANGS, uiLang); // the language of the recording, for its dropdown
 
   // dragenter/dragleave also fire for children, so count the nesting instead of toggling on every event.
   const dragDepth = useRef(0);
@@ -1303,34 +1299,23 @@ export default function App() {
             )}
           </div>
 
-          {/* Plain text, not a segmented control: it is set once per file and should not compete with the pill.
-              Three bare words need to say what they are for, so each carries a tooltip. */}
-            <div className="pointer-events-auto flex items-center gap-2.5 justify-self-end self-center text-xs">
-              {speech.map(({ value, label, title }) => (
-                <Tooltip key={label}>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-pressed={language === value}
-                        disabled={busy}
-                        className={cn(
-                          'text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none',
-                          language === value && 'font-medium text-foreground',
-                        )}
-                        onClick={() => {
-                          setLanguage(value);
-                          setUnknownLang(false);
-                        }}
-                      >
-                        {label}
-                      </button>
-                    }
-                  />
-                  <TooltipContent>{title}</TooltipContent>
-                </Tooltip>
-              ))}
-            </div>
+          {/* The language of the recording, not of the interface: titled like the status line, so nobody takes it
+              for the window's language. Set once per file, it should not compete with the pill. */}
+          <div className="pointer-events-auto justify-self-end pb-1.5">
+            <Dropdown
+              title={s.speech.title}
+              value={language ?? 'auto'}
+              groups={[
+                { options: [{ value: 'auto', label: s.speech.auto }] },
+                { options: speechLangs.map(({ code, name }) => ({ value: code, label: name })) },
+              ]}
+              disabled={busy}
+              onChange={(value) => {
+                setLanguage(value === 'auto' ? null : value);
+                setUnknownLang(false);
+              }}
+            />
+          </div>
         </div>
 
         <ConfirmDialog

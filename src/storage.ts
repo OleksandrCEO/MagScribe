@@ -121,7 +121,8 @@ export const writeTranslateLangs = (codes: string[]): void => writeSetting(TRANS
 
 /** The languages a translation goes into: what the mode asks for, without `original`, the subtitles' own language. */
 export const translateTargets = (mode: TranslateMode, langs: string[], original: string | null): string[] =>
-  (mode === 'all' ? TRANSLATE_LANGS : mode === 'pick' ? langs : []).filter((code) => code !== original);
+  // `zh-Hans` is Chinese too: a translation's code may carry a script, the speech language's never does.
+  (mode === 'all' ? TRANSLATE_LANGS : mode === 'pick' ? langs : []).filter((code) => code.split('-')[0] !== original);
 
 const HISTORY_KEY = 'history';
 // Shown or hidden; the runs are recorded either way. The stored words stay `on`/`off`, so a saved choice still reads.

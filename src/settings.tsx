@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { AI_ENGINES, rolesInUse, type AiSettings, type AiSettingsUpdate, type ApiRole, type Connection } from '@/api';
-import { formatSize, LANG_NAMES, languageName, UI_LANGS, type Strings, type UiLang } from '@/i18n';
+import { byName, formatSize, LANG_NAMES, UI_LANGS, type Strings, type UiLang } from '@/i18n';
 import { MODEL_IDS, MODELS, type ModelId, type ModelState } from '@/models';
 import type { LinkId } from '@/links';
 import { DEFAULT_PROMPTS, PROMPT_FIELDS, type AiTask, type Prompts } from '@/prompts';
@@ -250,14 +250,22 @@ const itemClass =
 
 type DropdownGroup<T> = { label?: string; options: { value: T; label: string }[] };
 
-/** One choice out of a list, as a dropdown: for a row with too many words to sit side by side. Groups are titled. */
-function Dropdown<T extends string>({
+/**
+ * One choice out of a list, as a dropdown: for a row with too many words to sit side by side. Groups are titled.
+ * With `title` it is two bare lines instead of a field, the title over the choice, the way the status line reads,
+ * set flush right for the window's bottom-right corner.
+ */
+export function Dropdown<T extends string>({
   value,
   groups,
+  title,
+  disabled,
   onChange,
 }: {
   value: T;
   groups: DropdownGroup<T>[];
+  title?: string;
+  disabled?: boolean;
   onChange: (value: T) => void;
 }) {
   const host = useContext(PopupHost);
@@ -265,21 +273,45 @@ function Dropdown<T extends string>({
     <Select.Root
       items={groups.flatMap(({ options }) => options)}
       value={value}
+      disabled={disabled}
       onValueChange={(next) => next !== null && onChange(next)}
     >
       <Select.Trigger
         className={cn(
-          'flex h-8 min-w-36 items-center justify-between gap-3 rounded-[10px] border bg-background pr-2 pl-3',
-          'text-[13px] outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50',
+          'outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          title
+            ? 'group flex flex-col items-end gap-0.5 rounded-md text-xs text-muted-foreground disabled:opacity-60'
+            : cn(
+                'flex h-8 min-w-36 items-center justify-between gap-3 rounded-[10px] border bg-background pr-2 pl-3',
+                'text-[13px] hover:bg-muted/40',
+              ),
         )}
       >
-        <Select.Value />
-        <Select.Icon>
-          <ChevronDownIcon className="size-3.5 text-muted-foreground" />
-        </Select.Icon>
+        {title ? (
+          <>
+            <span>{title}</span>
+            <span className="flex items-center gap-1 text-[11px] opacity-75 transition-opacity group-hover:opacity-100">
+              <Select.Value />
+              <ChevronDownIcon className="size-3" />
+            </span>
+          </>
+        ) : (
+          <>
+            <Select.Value />
+            <Select.Icon>
+              <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+            </Select.Icon>
+          </>
+        )}
       </Select.Trigger>
-      <Select.Portal container={host}>
-        <Select.Positioner sideOffset={4} positionMethod="fixed" alignItemWithTrigger={false}>
+      {/* Outside a modal there is no host: undefined means <body>, while null would wait for one forever. */}
+      <Select.Portal container={host ?? undefined}>
+        <Select.Positioner
+          sideOffset={4}
+          align={title ? 'end' : undefined} // the titled one sits in the window's corner
+          positionMethod="fixed"
+          alignItemWithTrigger={false}
+        >
           <Select.Popup className={popupClass}>
             <Select.List>
               {groups.map(({ label, options }, index) => (
@@ -762,10 +794,7 @@ export function SettingsDialog({
   onShowHistory,
   onClose,
 }: SettingsProps) {
-  // Sorted by the name the reader sees, which is a different order in each interface language.
-  const languages = TRANSLATE_LANGS.map((code) => ({ code, name: languageName(code, lang) })).sort((a, b) =>
-    a.name.localeCompare(b.name, lang),
-  );
+  const languages = byName(TRANSLATE_LANGS, lang);
   // One instruction to edit; the translation's comes last, under its own section, and only while it is on.
   const promptField = (task: AiTask): ReactNode => (
     <div key={task} className="flex flex-col gap-1.5">
