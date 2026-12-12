@@ -108,13 +108,22 @@ const CLI_PREFIX = 'magscribe-cli-';
 // localStorage and caches locked, so a run keeps its own profile in a temporary folder, removed on the way out; the
 // person's settings reach it through settings.json (see storage.ts). The models, engines.json and the keys stay in
 // userData, which any number of processes can read. The profile starts with the window's Local State: on Windows it
-// holds the key safeStorage encrypts the API keys with, and a fresh one would make a key of its own.
+// holds the key safeStorage encrypts the API keys with, and a fresh one would make a key of its own. It also gets the
+// window's spellcheck dictionaries: Chromium loads them as soon as the session exists, and an empty profile would
+// fetch them from Google's CDN on every run.
 const cliSession = typeof cli === 'object' && cli !== null ? makeTemp(CLI_PREFIX) : null;
 if (cliSession !== null) {
   try {
     fs.copyFileSync(path.join(app.getPath('userData'), 'Local State'), path.join(cliSession, 'Local State'));
   } catch {
     // no window has run yet, so no key was made and nothing is encrypted with one
+  }
+  try {
+    fs.cpSync(path.join(app.getPath('userData'), 'Dictionaries'), path.join(cliSession, 'Dictionaries'), {
+      recursive: true,
+    });
+  } catch {
+    // the window has not fetched them yet: this run does
   }
   app.setPath('sessionData', cliSession);
 }
