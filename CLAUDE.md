@@ -93,10 +93,11 @@ The algorithm, every time:
 3. **The flake, in the same sitting.** The `.deb`'s sha256 comes from GitHub, nothing to download:
    `gh api repos/OleksandrCEO/MagScribe/releases/tags/v<version> -q '.assets[] | select(.name | endswith(".deb")) | .digest'`,
    then the hex after `sha256:` as SRI: `python3 -c "import base64,sys;print('sha256-'+base64.b64encode(bytes.fromhex(sys.argv[1])).decode())" <hex>`.
-   Put it and the version into `release` in `flake.nix`, check with
-   `nix build path:.#default -o /tmp/agent/flake-result` (add `--override-input nixpkgs github:nixos/nixpkgs/<rev from /home/config/flake.lock>`
-   to build against the host's nixpkgs), commit `flake: install <version>` and push. Until then the flake keeps
-   installing the previous release.
+   Put it and the version into `release` in `flake.nix`, check the syntax with `nix-instantiate --parse flake.nix >/dev/null`,
+   commit `flake: install <version>` and push. Until then the flake keeps installing the previous release.
+   **No `nix build` or `nix eval` here**: in the sandbox there is no daemon, so Nix builds in a chroot store under
+   `~/.local/share/nix/root` and fetches as `axel`, which OpenSnitch rightly refuses (only the daemon's builders may
+   reach GitHub); eval fetches nixpkgs the same way. The `.deb` is checked against the hash by the host's rebuild.
 
 The hash belongs to those exact bytes, and a rebuild gives different ones: once a hash is in `flake.nix`, never run
 Build for that tag again (`gh workflow run build.yml -f tag=…` re-attaches with `--clobber`).
