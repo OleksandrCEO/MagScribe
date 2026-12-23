@@ -50,10 +50,21 @@ export const MODELS: Record<ModelId, Model> = {
   },
 };
 
-export const modelUrl = (id: ModelId): string => {
-  const { repo, revision, file } = MODELS[id];
-  return `https://huggingface.co/${repo}/resolve/${revision}/${file}`;
+/**
+ * Who speaks when: NVIDIA's Streaming Sortformer, up to four voices, run over the whole recording after the
+ * transcription. Downloaded the first time «Спікери» is on.
+ */
+export const SPEAKER_MODEL: Model = {
+  name: 'Sortformer',
+  repo: 'handy-computer/diar_streaming_sortformer_4spk-v2.1-gguf',
+  revision: '60ebab3ef7cae9869be0abcde13360347e96ba03',
+  file: 'diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf',
+  bytes: 139_310_336,
+  sha256: 'a5dacdc650790266c7a362e54e6bf51952015487edaa606c4e11632bc32442a9',
 };
+
+export const modelUrl = ({ repo, revision, file }: Model): string =>
+  `https://huggingface.co/${repo}/resolve/${revision}/${file}`;
 
 /**
  * Where a machine starts. A discrete card runs turbo fastest; without one — the processor, or an integrated

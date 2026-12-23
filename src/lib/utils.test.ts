@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { errorText, inPool, messageOf, percentLines } from './utils.ts';
+import { errorText, inPool, messageOf, percentLines, uniqueNames } from './utils.ts';
 
 test('errorText drops the wrapper Electron puts around a rejection from main', () => {
   const wrapped = new Error("Error invoking remote method 'ai:run': Error: The engine is off.");
@@ -39,4 +39,9 @@ test('percentLines passes a line on only when the whole number changes', () => {
   const report = percentLines((percent) => `${percent}%`, (line) => void lines.push(line));
   [0, 0.4, 1.2, 1.9, 2].forEach(report);
   assert.deepEqual(lines, ['0%', '1%', '2%']);
+});
+
+test('uniqueNames numbers a repeat, whatever its case, and takes no name that is already there', () => {
+  assert.deepEqual(uniqueNames(['a', 'b']), ['a', 'b']);
+  assert.deepEqual(uniqueNames(['a', 'A', 'a 2', 'a']), ['a', 'A 3', 'a 2', 'a 4']);
 });

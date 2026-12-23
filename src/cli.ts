@@ -56,8 +56,10 @@ Without -o only one result fits stdout: the transcript, or everything at once wi
 `;
 
 const STEM = /\.[^./\\]+$/;
+/** The file name without its folder: `/v/talk.mp4` → `talk.mp4`. */
+export const nameOf = (file: string): string => file.split(/[\\/]/).pop() ?? file;
 /** The file name without its folder and its extension: `/v/talk.mp4` → `talk`. */
-export const stemOf = (file: string): string => (file.split(/[\\/]/).pop() ?? file).replace(STEM, '');
+export const stemOf = (file: string): string => nameOf(file).replace(STEM, '');
 
 const isOn = (value: unknown): boolean => value === true;
 

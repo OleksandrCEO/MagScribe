@@ -13,11 +13,11 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import type { Session, TranscribeModel } from 'transcribe-cpp';
+import type { DiarizeSession, Session, TranscribeModel } from 'transcribe-cpp';
 import { t } from './i18n';
 import type { Transcription } from './ipc';
-import { deviceLabel, MODEL_IDS, MODELS, modelUrl, type ModelId, type ModelState } from './models';
-import { wordsToLines } from './subtitles';
+import { deviceLabel, MODEL_IDS, MODELS, modelUrl, SPEAKER_MODEL, type Model, type ModelId, type ModelState } from './models';
+import { wordsToLines, type Turn } from './subtitles';
 
 type Binding = typeof import('transcribe-cpp');
 
@@ -39,8 +39,9 @@ const transcribeCpp = (): Promise<Binding> =>
   }));
 
 const folder = (): string => path.join(app.getPath('userData'), 'models');
-const modelPath = (id: ModelId): string => path.join(folder(), MODELS[id].file);
-const partPath = (id: ModelId): string => `${modelPath(id)}.part`;
+const modelPath = ({ file }: Model): string => path.join(folder(), file);
+const partPath = (model: Model): string => `${modelPath(model)}.part`;
+const onDisk = async (model: Model): Promise<boolean> => (await sizeOf(modelPath(model))) === model.bytes;
 
 /** The file's size, or null when there is none. */
 const sizeOf = (file: string): Promise<number | null> =>
@@ -49,11 +50,11 @@ const sizeOf = (file: string): Promise<number | null> =>
     () => null,
   );
 
-/** What is on disk for each model. A finished file only appears after its hash matched, see `download`. */
+/** What is on disk for each model. A finished file only appears after its hash matched, see `downloadModel`. */
 export const localStates = async (): Promise<Record<ModelId, ModelState>> => {
   const state = async (id: ModelId): Promise<ModelState> => {
-    if ((await sizeOf(modelPath(id))) === MODELS[id].bytes) return 'ready';
-    return (await sizeOf(partPath(id))) !== null ? 'stale' : 'none';
+    if (await onDisk(MODELS[id])) return 'ready';
+    return (await sizeOf(partPath(MODELS[id]))) !== null ? 'stale' : 'none';
   };
   const states = await Promise.all(MODEL_IDS.map(state));
   return Object.fromEntries(MODEL_IDS.map((id, index) => [id, states[index]])) as Record<ModelId, ModelState>;
@@ -76,15 +77,15 @@ const sha256 = async (file: string): Promise<string> => {
  * the hash is the one pinned in models.ts. A part that turns out wrong is deleted, so the next try starts clean.
  * `onProgress` hears whole percentages only: the body arrives in many small chunks a second.
  */
-const download = async (id: ModelId, onProgress: (percent: number) => void, signal: AbortSignal): Promise<void> => {
-  const { bytes } = MODELS[id];
-  const part = partPath(id);
+const downloadModel = async (model: Model, onProgress: (percent: number) => void, signal: AbortSignal): Promise<void> => {
+  const { bytes } = model;
+  const part = partPath(model);
   await fs.promises.mkdir(folder(), { recursive: true });
 
   let have = (await sizeOf(part)) ?? 0;
   if (have > bytes) have = 0; // not a part of this file
   if (have < bytes) {
-    const response = await net.fetch(modelUrl(id), {
+    const response = await net.fetch(modelUrl(model), {
       headers: have > 0 ? { Range: `bytes=${have}-` } : {},
       cache: 'no-store', // a gigabyte in Chromium's HTTP cache would only be a second copy
       signal,
@@ -113,11 +114,11 @@ const download = async (id: ModelId, onProgress: (percent: number) => void, sign
     }
   }
 
-  if ((await sha256(part)) !== MODELS[id].sha256) {
+  if ((await sha256(part)) !== model.sha256) {
     await fs.promises.rm(part, { force: true });
     throw new Error(t().error.modelCorrupt);
   }
-  await fs.promises.rename(part, modelPath(id));
+  await fs.promises.rename(part, modelPath(model));
 };
 
 type Loaded = { id: ModelId; model: TranscribeModel; session: Session; label: string };
@@ -143,11 +144,11 @@ export const prepareLocal = async (id: ModelId, onProgress: (percent: number) =>
   preparing = controller;
   try {
     if (loaded?.id === id) return loaded.label;
-    if ((await sizeOf(modelPath(id))) !== MODELS[id].bytes) await download(id, onProgress, controller.signal);
+    if (!(await onDisk(MODELS[id]))) await downloadModel(MODELS[id], onProgress, controller.signal);
 
     const { TranscribeModel } = await transcribeCpp();
     unloadLocal();
-    const model = await TranscribeModel.load(modelPath(id));
+    const model = await TranscribeModel.load(modelPath(MODELS[id]));
     if (controller.signal.aborted) {
       model.dispose();
       throw new Error(t().error.modelCancelled);
@@ -164,8 +165,8 @@ export const cancelPrepare = (): void => preparing?.abort();
 /** Deletes a model's file and any part of it, unloading it first if it is the one in use. */
 export const deleteLocal = async (id: ModelId): Promise<void> => {
   if (loaded?.id === id) unloadLocal();
-  await fs.promises.rm(modelPath(id), { force: true });
-  await fs.promises.rm(partPath(id), { force: true });
+  await fs.promises.rm(modelPath(MODELS[id]), { force: true });
+  await fs.promises.rm(partPath(MODELS[id]), { force: true });
 };
 
 /**
@@ -197,6 +198,39 @@ export const runLocal = async (samples: Float32Array, language: string | null): 
       .filter(({ text }) => text !== '');
     const segments = byWord ? wordsToLines(timed) : timed;
     return { text: result.text.trim(), segments };
+  } finally {
+    if (running === controller) running = null;
+  }
+};
+
+let diarizer: { model: TranscribeModel; session: DiarizeSession } | null = null;
+
+/**
+ * Who speaks when, over the whole recording: one pass, so a voice keeps its number from start to end. The model
+ * comes down the first time, when `download` allows it (the command line downloads nothing), and stays loaded. A
+ * stop goes through `stopLocal`, like a piece's.
+ */
+export const diarizeLocal = async (
+  samples: Float32Array,
+  download: boolean,
+  onProgress: (percent: number) => void,
+): Promise<Turn[]> => {
+  const controller = new AbortController();
+  running = controller;
+  try {
+    if (!diarizer) {
+      if (!(await onDisk(SPEAKER_MODEL))) {
+        if (!download) throw new Error(t().cli.noModel(SPEAKER_MODEL.name));
+        await downloadModel(SPEAKER_MODEL, onProgress, controller.signal);
+      }
+      const model = await (await transcribeCpp()).TranscribeModel.load(modelPath(SPEAKER_MODEL));
+      diarizer = { model, session: model.createDiarizeSession() };
+    }
+    const turns = await diarizer.session.run(samples, {
+      signal: controller.signal,
+      family: { kind: 'sortformer_diarize', preset: 'very_high_latency' }, // the offline point: ~30 s lookahead
+    });
+    return turns.map(({ t0Ms, t1Ms, speakerId }) => ({ start: t0Ms / 1000, end: t1Ms / 1000, speaker: speakerId }));
   } finally {
     if (running === controller) running = null;
   }

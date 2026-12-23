@@ -9,7 +9,7 @@ Desktop app: converts video/audio files and transcribes them. The transcription 
 - `src/main.ts` — Electron main process. All filesystem, ffmpeg and transcription work belongs here, never in the renderer.
 - `src/preload.ts` — the only bridge to the renderer. Expose narrow APIs via `contextBridge`; `nodeIntegration` stays off.
 - `src/renderer.tsx` → `src/App.tsx` — React entry and UI root. Its pieces: `src/PickScreen.tsx` (`DropZone` with the
-  file list and the merge switch, `RecentList`, the history), `src/Progress.tsx` (the block above the pill),
+  file list and the run's switches, `Option`s: speakers, one text, one video; `RecentList`, the history), `src/Progress.tsx` (the block above the pill),
   `src/TranslationList.tsx` (the translations screen's list, and `StatusLink`, the one-line offer the status line
   uses too) and `src/useTranslations.ts` (see Translations below).
 - `src/ipc.ts` — what crosses the bridge, written once for main, the preload and the window: `SelectedFile`,
@@ -39,7 +39,11 @@ Desktop app: converts video/audio files and transcribes them. The transcription 
   main and the window both read it; `src/models.test.ts`.
 - `src/local.ts` — the local engine in main: transcribe.cpp through its Node binding `transcribe-cpp` (koffi FFI,
   prebuilt Vulkan/Metal/CPU libraries), the model files in `userData/models` (downloaded with a resumable `.part`,
-  checked against the hash), one loaded model, and one piece at a time (`local:*` channels; `AbortSignal` stops it).
+  checked against the hash), one loaded model, and one piece at a time (`local:*` channels; `AbortSignal` stops it). Also `diarizeLocal`
+  (`local:diarize`): the Sortformer speaker model (`SPEAKER_MODEL` in `models.ts`) over a whole file, downloaded the
+  first time «Спікери» is on (never by the command line); `withSpeakers` in `subtitles.ts` writes «Спікер N:» into
+  the text and the lines where the voice changes, so the .srt, chapters and translations need nothing of their own.
+  A stop or a failure in that step keeps the text without speakers.
 - `src/i18n.ts` — every line the app shows, in Ukrainian and English. Two dictionaries plus `const en: typeof uk`, so a forgotten key is a type error; values that take a number or a name are functions, and `*emphasis*` / `` `code` `` inside a line is rendered by `rich()` in `settings.tsx`. Keep it free of node and React imports — main and the renderer both import it. The renderer reads `STRINGS[uiLang]`; main reads `t()` after a `setUiLang()` (over `lang:set`).
 - `src/settings.tsx` — the shared modal shell (a native `<dialog>`), the windows built on it (settings with the language picker, About, the confirmations), `rich()` for the markup inside a translated line, `languageName` and `popoverClass` (the look of every popup, the app menu's included). `EnginesSection` is the engines form with «Перевірити»; with `setup` it is the cut-down first-run form `SetupDialog` shows in place of «download the model?».
 - `src/storage.ts` — what the window keeps in localStorage: `readSetting`/`writeSetting` and the keys the command line shares (`LANG_KEY`, `MODEL_KEY`, `SETUP_KEY`), the edited prompts, the translation languages and modes, the history (`readHistory` reads a single file stored before batches as a run of one). No React: `headless.ts` and `useLocalModel.ts` read it without the UI; `src/storage.test.ts`.

@@ -16,8 +16,8 @@ export const StatusLink = ({ label, onClick }: { label: string; onClick: () => v
 
 type RowProps = { name: string; status: string; failed?: boolean; onClick?: () => void };
 
-/** A row of the list: the language, and where it is. Only a row with somewhere to go is a button. */
-const ListRow = ({ name, status, failed, onClick }: RowProps) => (
+/** A row of a list of results — a language, or a file — and where it is. Only a row with somewhere to go is a button. */
+export const ListRow = ({ name, status, failed, onClick }: RowProps) => (
   <button
     type="button"
     disabled={onClick === undefined}
@@ -27,9 +27,11 @@ const ListRow = ({ name, status, failed, onClick }: RowProps) => (
     )}
     onClick={onClick}
   >
-    <span>{name}</span>
+    <span className="min-w-0 truncate" title={name}>
+      {name}
+    </span>
     <span
-      className={cn('min-w-0 truncate text-[12.5px]', failed ? 'text-destructive' : 'text-muted-foreground')}
+      className={cn('max-w-3/5 shrink-0 truncate text-[12.5px]', failed ? 'text-destructive' : 'text-muted-foreground')}
       title={failed ? status : undefined}
     >
       {status}

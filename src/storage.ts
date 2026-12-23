@@ -14,6 +14,7 @@ import { DEFAULT_PROMPTS, PROMPT_FIELDS, type Prompts } from './prompts.ts';
 export const LANG_KEY = 'lang';
 export const MODEL_KEY = 'model';
 export const SETUP_KEY = 'setup';
+export const SPEAKERS_KEY = 'speakers'; // 'on' names the voices in a run's text, see withSpeakers
 
 // localStorage is keyed per origin and survives restarts. It can still throw (blocked storage), and a setting
 // that does not come back is not worth an error on screen.

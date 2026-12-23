@@ -67,8 +67,11 @@ const uk = {
     unpick: 'Прибрати файл',
     andMore: (n: number): string => ` і ще ${n}`,
     reorder: 'Перетягніть, щоб змінити порядок (або Alt+↑↓)',
-    merge: 'Об’єднати всі файли й сприймати як одне відео',
-    mergeHint: 'Таймінги кожного наступного файлу йдуть від кінця попереднього',
+    merge: 'Об’єднати в один текст',
+    mergeOn: 'Кожен файл під своєю назвою, таймінги з нуля',
+    mergeOff: 'Кожен файл матиме свій текст і субтитри',
+    asOne: 'Сприймати як одне відео',
+    asOneHint: 'Таймінги кожного наступного файлу йдуть від кінця попереднього',
     saveTrack: 'Зберегти аудіодоріжку .ogg',
     downloadModel: 'Завантажити модель',
     audioReady: 'Аудіодоріжку витягнуто. Збережи її або запусти транскрибацію.',
@@ -83,7 +86,17 @@ const uk = {
     auto: 'Автоматично',
   },
 
+  speakers: {
+    title: 'Розпізнавати спікерів',
+    hint: 'Репліки в тексті матимуть пронумеровані підписи спікерів',
+    name: (n: number): string => `Спікер ${n}`,
+  },
+
+  /** Where a file of a run that keeps them separate has got to. */
+  fileState: { queued: 'у черзі', running: 'розпізнається…', none: 'не розпізнано' },
+
   screen: {
+    files: 'Усі файли',
     transcript: 'Текст',
     subtitles: 'Субтитри',
     summary: 'Конспект',
@@ -103,6 +116,8 @@ const uk = {
     translating: (done: number, total: number): string => `Перекладаю · ${done} з ${total}`,
     ofFiles: (n: number, total: number): string => ` · файл ${n} з ${total}`,
     downloading: 'Завантаження моделі',
+    speakers: 'Розрізняю спікерів',
+    speakersModel: 'Завантаження моделі спікерів',
   },
 
   status: {
@@ -152,6 +167,9 @@ const uk = {
     translations: 'Переклад',
     translating: 'Перекладаю…',
     saveAll: 'Зберегти всі',
+    saveTexts: 'Зберегти текст',
+    saveSubtitles: 'Зберегти субтитри',
+    saveEverything: 'Зберегти все',
   },
 
   /** A row of the translations screen: where that language is. A finished one shows its cue count instead. */
@@ -425,8 +443,11 @@ const en: typeof uk = {
     unpick: 'Remove the file',
     andMore: (n: number): string => ` and ${n} more`,
     reorder: 'Drag to reorder (or Alt+↑↓)',
-    merge: 'Merge all files and treat them as one video',
-    mergeHint: 'Each next file’s timings run on from where the previous one ends',
+    merge: 'Merge into one text',
+    mergeOn: 'Each file under its own name, its timings from zero',
+    mergeOff: 'Each file gets its own text and subtitles',
+    asOne: 'Treat as one video',
+    asOneHint: 'Each next file’s timings run on from where the previous one ends',
     saveTrack: 'Save the audio track as .ogg',
     downloadModel: 'Download the model',
     audioReady: 'The audio track is out. Save it, or start the transcription.',
@@ -440,7 +461,17 @@ const en: typeof uk = {
     auto: 'Automatic',
   },
 
+  speakers: {
+    title: 'Recognize speakers',
+    hint: 'Lines in the text get numbered speaker labels',
+    name: (n: number): string => `Speaker ${n}`,
+  },
+
+  /** Where a file of a run that keeps them separate has got to. */
+  fileState: { queued: 'queued', running: 'transcribing…', none: 'not transcribed' },
+
   screen: {
+    files: 'All files',
     transcript: 'Text',
     subtitles: 'Subtitles',
     summary: 'Summary',
@@ -460,6 +491,8 @@ const en: typeof uk = {
     translating: (done: number, total: number): string => `Translating · ${done} of ${total}`,
     ofFiles: (n: number, total: number): string => ` · file ${n} of ${total}`,
     downloading: 'Downloading the model',
+    speakers: 'Telling the speakers apart',
+    speakersModel: 'Downloading the speaker model',
   },
 
   status: {
@@ -509,6 +542,9 @@ const en: typeof uk = {
     translations: 'Translation',
     translating: 'Translating…',
     saveAll: 'Save all',
+    saveTexts: 'Save the text',
+    saveSubtitles: 'Save the subtitles',
+    saveEverything: 'Save everything',
   },
 
   translation: {

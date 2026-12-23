@@ -13,12 +13,21 @@ type ZoneProps = {
   onChoose: () => void;
   // The files picked and not run yet, in the order a run takes them; null while the list steps aside.
   list: { files: SelectedFile[]; onChange: (files: SelectedFile[]) => void } | null;
-  // Several files as one recording, offered only for several.
-  merge: { on: boolean; onChange: (on: boolean) => void } | null;
+  // How the run treats the files picked, a switch each, top to bottom; none while the list steps aside.
+  options: Option[];
+};
+
+/** A switch under the file list. `nested` belongs to the one above it, which is what brings it up. */
+export type Option = {
+  label: string;
+  hint: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+  nested?: boolean;
 };
 
 /** Where files come in: the drop zone with its button, and under it the files picked so far. */
-export function DropZone({ s, dragging, onChoose, list, merge }: ZoneProps) {
+export function DropZone({ s, dragging, onChoose, list, options }: ZoneProps) {
   // The list scrolls once it runs out of window; the zone above it keeps its size.
   return (
     <div className="flex min-h-0 w-120 max-w-full flex-col gap-3.5">
@@ -43,15 +52,22 @@ export function DropZone({ s, dragging, onChoose, list, merge }: ZoneProps) {
       </div>
 
       {list && <FileList s={s} files={list.files} onChange={list.onChange} />}
-      {/* Its own section under the list: a gap about as tall as itself, the switch level with the first line. */}
-      {merge && (
-        <label className="mt-6 flex shrink-0 cursor-pointer items-start justify-between gap-4 px-3 text-[13px]">
-          <span className="flex flex-col gap-0.5">
-            <span>{s.ui.merge}</span>
-            <span className="text-xs text-muted-foreground">{s.ui.mergeHint}</span>
-          </span>
-          <Switch checked={merge.on} onCheckedChange={merge.onChange} />
-        </label>
+      {/* A section of its own under the list, every switch level with the first line of its label. */}
+      {options.length > 0 && (
+        <div className="mt-3.5 flex shrink-0 flex-col gap-4 px-3 text-[13px]">
+          {options.map(({ label, hint, on, onChange, nested }) => (
+            <label
+              key={label}
+              className={cn('flex cursor-pointer items-start justify-between gap-4', nested && 'pl-4')}
+            >
+              <span className="flex flex-col gap-0.5">
+                <span>{label}</span>
+                <span className="text-xs text-muted-foreground">{hint}</span>
+              </span>
+              <Switch checked={on} onCheckedChange={onChange} />
+            </label>
+          ))}
+        </div>
       )}
     </div>
   );

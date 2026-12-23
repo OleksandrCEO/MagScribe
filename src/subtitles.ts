@@ -174,16 +174,35 @@ export const splitParts = (text: string): string[] => text.split(SEPARATOR_LINE)
 /** Whether the .srt holds more than one file: its timings start over after every rule. */
 export const hasParts = (text: string): boolean => SEPARATOR_LINE.test(text);
 
-/** The cues of every part of an .srt; one part for a single file. A file with no speech stays an empty part. */
-export const srtParts = (srt: string): Cue[][] => splitParts(srt).map(srtCues);
+/** One file of an .srt: the name that stands above its cues, empty when none does, and the cues. */
+export type SrtPart = { name: string; cues: Cue[] };
 
-/** The cues of an .srt over every part: the rule between two files is not a cue. */
-export const countCues = (srt: string): number => srtParts(srt).flat().length;
+/** A file's name above what came out of it: the first thing under the rule. */
+const titled = (name: string, body: string): string => (name === '' ? body : `${name}\n\n${body.trim()}`.trim());
 
-/** `withTexts` over every part: the texts run on across the parts, and the rules are put back between them. */
-export const withPartTexts = (parts: Cue[][], texts: string[]): string => {
+/** The name `titled` put above the cues: a first block of one line, where a cue has its timing on the second. */
+const splitName = (part: string): { name: string; body: string } => {
+  const text = part.trim();
+  const [first] = text.split(BLOCK_BREAK);
+  return /\r?\n/.test(first) ? { name: '', body: text } : { name: first, body: text.slice(first.length) };
+};
+
+/** Every file of an .srt; one part for a single file. A file with no speech stays a part with no cues. */
+export const srtParts = (srt: string): SrtPart[] =>
+  splitParts(srt).map((part) => {
+    const { name, body } = splitName(part);
+    return { name, cues: srtCues(body) };
+  });
+
+/** The cues of an .srt over every part: neither the rule between two files nor a file's name is a cue. */
+export const countCues = (srt: string): number => srtParts(srt).flatMap(({ cues }) => cues).length;
+
+/** `withTexts` over every part: the texts run on across the parts, and the rules and the names are put back. */
+export const withPartTexts = (parts: SrtPart[], texts: string[]): string => {
   let at = 0;
-  return `${joinParts(parts.map((part) => withTexts(part, texts.slice(at, (at += part.length)))))}\n`;
+  return `${joinParts(
+    parts.map(({ name, cues }) => titled(name, withTexts(cues, texts.slice(at, (at += cues.length))))),
+  )}\n`;
 };
 
 /**
@@ -209,8 +228,11 @@ const TRANSLATE_BATCH = 200;
  * the cues of several files run on across their rules, which go back where they stood. Null when a reply lost or
  * merged a line.
  */
-export const translateSrt = async (parts: Cue[][], ask: (lines: string) => Promise<string>): Promise<string | null> => {
-  const cues = parts.flat();
+export const translateSrt = async (
+  parts: SrtPart[],
+  ask: (lines: string) => Promise<string>,
+): Promise<string | null> => {
+  const cues = parts.flatMap((part) => part.cues);
   const texts: string[] = [];
   for (let at = 0; at < cues.length; at += TRANSLATE_BATCH) {
     const batch = cues.slice(at, at + TRANSLATE_BATCH);
@@ -227,7 +249,7 @@ export const TRANSLATE_AT_ONCE = 3;
 
 /** `translateSrt` into one language: every request opens with the language it is for. */
 export const translateInto = (
-  parts: Cue[][],
+  parts: SrtPart[],
   code: string,
   run: (input: string) => Promise<string>,
 ): Promise<string | null> => {
@@ -235,32 +257,79 @@ export const translateInto = (
   return translateSrt(parts, (lines) => run(`${target}\n\n${lines}`));
 };
 
-/** One finished file of a run: its text, its timings from its own zero, and how long the file runs. */
-export type Part = { text: string; segments: Segment[]; duration: number };
+/**
+ * One finished file of a run: its text, its timings from its own zero, and how long the file runs. `name` stands
+ * above the file's text and cues where several files share one text; without it nothing does.
+ */
+export type Part = { name?: string; text: string; segments: Segment[]; duration: number };
+
+/** A stretch of one voice, from the speaker model: `speaker` counts from 1. */
+export type Turn = { start: number; end: number; speaker: number };
+
+/** The voice that talks longest inside a line, or 0 when none does. */
+const speakerOf = (line: Segment, turns: Turn[]): number => {
+  let speaker = 0;
+  let most = 0;
+  for (const turn of turns) {
+    const overlap = Math.min(turn.end, line.end) - Math.max(turn.start, line.start);
+    if (overlap > most) [speaker, most] = [turn.speaker, overlap];
+  }
+  return speaker;
+};
+
+/**
+ * A file's text and lines with the speakers named where the voice changes: «Спікер 1: …», a paragraph each, the
+ * numbers in the order the voices come in. A line nobody's turn covers stays with the voice before it. One voice, or
+ * no lines, leaves the file as it was.
+ */
+export const withSpeakers = <T extends Pick<Part, 'text' | 'segments'>>(
+  file: T,
+  turns: Turn[],
+  name: (n: number) => string,
+): T => {
+  if (file.segments.length === 0 || new Set(turns.map(({ speaker }) => speaker)).size < 2) return file;
+  const numbers = new Map<number, number>();
+  const paragraphs: string[] = [];
+  let current = -1;
+  const segments = file.segments.map((segment) => {
+    const speaker = speakerOf(segment, turns) || Math.max(current, 0);
+    if (speaker === current) {
+      paragraphs[paragraphs.length - 1] += ` ${segment.text}`;
+      return segment;
+    }
+    current = speaker;
+    if (speaker > 0 && !numbers.has(speaker)) numbers.set(speaker, numbers.size + 1);
+    const text = speaker > 0 ? `${name(numbers.get(speaker) ?? 0)}: ${segment.text}` : segment.text;
+    paragraphs.push(text);
+    return { ...segment, text };
+  });
+  return { ...file, text: paragraphs.join('\n\n'), segments };
+};
 
 /** A whole run as one result: the text, the segments and the .srt. */
 export type Run = { text: string; segments: Segment[]; srt: string };
 
 /**
  * The text of a run's files. Merged, they are paragraphs of one recording and a file with no speech leaves no gap;
- * apart, a rule stands between each two, and an empty file stays an empty part, so the parts keep their count.
+ * apart, a rule stands between each two and the file's name opens each, and an empty file stays a part of its own, so
+ * the parts keep their count.
  */
-export const runText = (texts: string[], merged: boolean): string =>
+export const runText = (parts: Pick<Part, 'name' | 'text'>[], merged: boolean): string =>
   merged
-    ? texts
-        .map((text) => text.trim())
+    ? parts
+        .map(({ text }) => text.trim())
         .filter((text) => text !== '')
         .join('\n\n')
-    : joinParts(texts);
+    : joinParts(parts.map(({ name = '', text }) => titled(name, text)));
 
 /**
  * A run's files as one result: the text, the segments and the .srt. Merged, the timings run on across the files and
- * the .srt is one; apart, each file keeps its own timings and the .srt has a rule between files, like the text.
+ * the .srt is one; apart, each file keeps its own timings and the .srt has the rules and the names, like the text.
  */
 export const assembleRun = (parts: Part[], merged: boolean): Run => {
   const segments = merged ? mergeParts(parts) : parts.flatMap((part) => part.segments);
-  const srt = merged ? toSrt(segments) : `${joinParts(parts.map((part) => toSrt(part.segments)))}\n`;
-  return { text: runText(parts.map((part) => part.text), merged), segments, srt };
+  const srt = merged ? toSrt(segments) : `${joinParts(parts.map(({ name = '', segments: own }) => titled(name, toSrt(own))))}\n`;
+  return { text: runText(parts, merged), segments, srt };
 };
 
 /**
@@ -276,9 +345,12 @@ export const documentRun = (bytes: Uint8Array, kind: 'subtitles' | 'text'): Run 
     return null;
   }
   if (kind === 'text') return { text: content.trim(), segments: [], srt: '' };
-  const parts = splitParts(content).map(fromSubtitles);
-  return assembleRun(
-    parts.map((segments) => ({ text: segments.map((cue) => cue.text).join(' '), segments, duration: 0 })),
-    false,
-  );
+  // A name counts only between rules: a single file's first line without a timing is a header (WEBVTT), not a name.
+  const several = hasParts(content);
+  const parts = splitParts(content).map((part) => {
+    const segments = fromSubtitles(part);
+    const text = segments.map((cue) => cue.text).join(' ');
+    return { name: several ? splitName(part).name : '', text, segments, duration: 0 };
+  });
+  return assembleRun(parts, false);
 };

@@ -31,6 +31,23 @@ export const percentLines = (
   };
 };
 
+/**
+ * The names, each different from the ones before it: a repeat gets a number, `intro`, `intro 2`. Case does not tell
+ * two apart, since it does not on Windows and macOS disks.
+ */
+export const uniqueNames = (names: string[]): string[] => {
+  const taken = new Set(names.map((name) => name.toLowerCase()));
+  const used = new Set<string>();
+  return names.map((name) => {
+    let unique = name;
+    for (let n = 2; used.has(unique.toLowerCase()) || (unique !== name && taken.has(unique.toLowerCase())); n += 1) {
+      unique = `${name} ${n}`;
+    }
+    used.add(unique.toLowerCase());
+    return unique;
+  });
+};
+
 /** An error's own message, or whatever was thrown as text. */
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 

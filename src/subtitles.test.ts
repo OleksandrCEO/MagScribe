@@ -23,6 +23,7 @@ import {
   toSrt,
   toTimedText,
   translateInto,
+  withSpeakers,
   withTexts,
   wordsToLines,
 } from './subtitles.ts';
@@ -216,7 +217,7 @@ test('the parts of a run join with a rule and come apart at it, timings and all'
   assert.deepEqual(splitParts('a\r\n\r\n---\r\n\r\nb').map((part) => part.trim()), ['a', 'b']);
 
   const parts = srtParts(srt);
-  assert.deepEqual(parts.map((part) => part.length), [1, 2]);
+  assert.deepEqual(parts.map(({ cues }) => cues.length), [1, 2]);
   const translated = srt.replace('One', 'Один').replace('Two', 'Два').replace('Three', 'Три');
   assert.equal(withPartTexts(parts, ['Один', 'Два', 'Три']), translated);
 });
@@ -237,7 +238,7 @@ test('a line of dashes inside a cue is text, not a rule between files', () => {
   const srt = '1\n00:00:00,000 --> 00:00:01,000\nHello\n---\nWorld\n\n2\n00:00:01,000 --> 00:00:02,000\n---\n';
   assert.equal(hasParts(srt), false);
   assert.equal(splitParts(srt).length, 1);
-  assert.deepEqual(srtParts(srt).map((part) => part.length), [2]);
+  assert.deepEqual(srtParts(srt).map(({ cues }) => cues.length), [2]);
 });
 
 test('a file with no speech keeps its place between the rules', () => {
@@ -245,7 +246,7 @@ test('a file with no speech keeps its place between the rules', () => {
   const three = toSrt([{ start: 0, end: 1, text: 'Three' }]);
   const srt = `${joinParts([one, toSrt([]), three])}\n`;
   const parts = srtParts(srt);
-  assert.deepEqual(parts.map((part) => part.length), [1, 0, 1]);
+  assert.deepEqual(parts.map(({ cues }) => cues.length), [1, 0, 1]);
   assert.equal(withPartTexts(parts, ['Один', 'Три']), srt.replace('One', 'Один').replace('Three', 'Три'));
 });
 
@@ -258,7 +259,7 @@ test('assembleRun apart: a rule between files in the text and the .srt, every fi
   assert.deepEqual(run.segments, [...one.segments, ...three.segments]);
   // The empty file stays a part of its own, so the translation puts both rules back.
   assert.equal(srtParts(run.srt).length, 3);
-  assert.deepEqual(srtParts(run.srt).map((part) => part.map((cue) => cue.text)), [['one'], [], ['three']]);
+  assert.deepEqual(srtParts(run.srt).map(({ cues }) => cues.map((cue) => cue.text)), [['one'], [], ['three']]);
   assert.equal(countCues(run.srt), 2);
 });
 
@@ -285,7 +286,10 @@ test('assembleRun of one file is the file itself', () => {
 
 test('translateSrt asks in batches of 200, each numbered from 1, and keeps the rules', async () => {
   const cue = (index: number) => ({ head: `${index + 1}\n00:00:00,000 --> 00:00:01,000`, text: `t${index}` });
-  const parts = [Array.from({ length: 250 }, (_, i) => cue(i)), Array.from({ length: 200 }, (_, i) => cue(250 + i))];
+  const parts = [
+    { name: '', cues: Array.from({ length: 250 }, (_, i) => cue(i)) },
+    { name: '', cues: Array.from({ length: 200 }, (_, i) => cue(250 + i)) },
+  ];
   const asked: string[] = [];
   const srt = await translateSrt(parts, async (lines) => {
     asked.push(lines);
@@ -293,17 +297,16 @@ test('translateSrt asks in batches of 200, each numbered from 1, and keeps the r
   });
   assert.deepEqual(asked.map((lines) => lines.split('\n').length), [200, 200, 50]);
   assert.ok(asked.every((lines) => lines.startsWith('1. ')));
-  assert.deepEqual(srtParts(srt ?? '').map((part) => part.length), [250, 200]);
-  assert.equal(srtParts(srt ?? '')[1][0].text, 'T250');
+  assert.deepEqual(srtParts(srt ?? '').map(({ cues }) => cues.length), [250, 200]);
+  assert.equal(srtParts(srt ?? '')[1].cues[0].text, 'T250');
 });
 
 test('translateSrt gives up on a reply that lost a line', async () => {
-  const parts = [
-    [
-      { head: '1\n00:00:00,000 --> 00:00:01,000', text: 'a' },
-      { head: '2\n00:00:01,000 --> 00:00:02,000', text: 'b' },
-    ],
+  const cues = [
+    { head: '1\n00:00:00,000 --> 00:00:01,000', text: 'a' },
+    { head: '2\n00:00:01,000 --> 00:00:02,000', text: 'b' },
   ];
+  const parts = [{ name: '', cues }];
   assert.equal(await translateSrt(parts, async () => '1. A'), null);
 });
 
@@ -338,4 +341,40 @@ test('translateInto names the language at the top of every request', async () =>
   });
   assert.deepEqual(asked, ['Target language: German (de)\n\n1. Привіт']);
   assert.equal(srt, '1\n00:00:00,000 --> 00:00:01,000\nHallo\n');
+});
+
+test('withSpeakers names a voice where it changes, numbered in the order the voices come in', () => {
+  const line = (start: number, end: number, text: string) => ({ start, end, text });
+  const file = { text: 'а б в г', segments: [line(0, 2, 'а'), line(2, 4, 'б'), line(4, 6, 'в'), line(9, 10, 'г')] };
+  const turns = [
+    { start: 0, end: 3.5, speaker: 3 },
+    { start: 3.5, end: 7, speaker: 1 },
+  ];
+  const named = withSpeakers(file, turns, (n) => `S${n}`);
+  assert.deepEqual(
+    named.segments.map(({ text }) => text),
+    ['S1: а', 'б', 'S2: в', 'г'], // «б» is mostly the first voice; «г» is nobody's and stays with the last one
+  );
+  assert.equal(named.text, 'S1: а б\n\nS2: в г');
+  assert.equal(withSpeakers(file, [{ start: 0, end: 10, speaker: 1 }], (n) => `S${n}`), file); // one voice
+});
+
+test('the names of the files stand under the rules, and are neither cues nor text to translate', () => {
+  const run = assembleRun(
+    [
+      { name: 'a.mp4', text: 'one', segments: [{ start: 0, end: 1, text: 'one' }], duration: 10 },
+      { name: 'b.mp4', text: '', segments: [], duration: 3 },
+      { name: 'c.mp4', text: 'three', segments: [{ start: 0, end: 1, text: 'three' }], duration: 5 },
+    ],
+    false,
+  );
+  assert.equal(run.text, 'a.mp4\n\none\n\n-----\n\nb.mp4\n\n-----\n\nc.mp4\n\nthree');
+  const parts = srtParts(run.srt);
+  assert.deepEqual(parts.map(({ name }) => name), ['a.mp4', 'b.mp4', 'c.mp4']);
+  assert.equal(countCues(run.srt), 2);
+  assert.equal(withPartTexts(parts, ['Один', 'Три']), run.srt.replace('one', 'Один').replace('three', 'Три'));
+  // Saved and opened again, the names are still there.
+  assert.equal(documentRun(new TextEncoder().encode(run.srt), 'subtitles')?.srt, run.srt);
+  const vtt = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHi\n';
+  assert.equal(documentRun(new TextEncoder().encode(vtt), 'subtitles')?.srt, toSrt([{ start: 0, end: 1, text: 'Hi' }]));
 });

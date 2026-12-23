@@ -7,6 +7,7 @@ import type { Decoded, ExportedAudio, LocalInfo, SelectedFile, SettingsAnswer, T
 import type { LinkId } from './links';
 import type { ModelId } from './models';
 import type { AiTask } from './prompts';
+import type { Turn } from './subtitles';
 
 // Every `on*` below hands back its own remover: production mounts once, but HMR in dev would otherwise
 // stack a second listener on every reload and the window would process each message twice.
@@ -19,9 +20,9 @@ const subscribe = (channel: string, relay: (event: IpcRendererEvent, ...args: un
 
 // The only bridge between the renderer and the system. Keep it to what the UI actually needs.
 const api = {
-  selectFiles: (): Promise<SelectedFile[]> => ipcRenderer.invoke('file:select'),
   // What a first run opens in, before a language is chosen; main reads it off the system (`openBundle`).
   systemLang: UI_LANGS.find((lang) => process.argv.includes(`${SYSTEM_LANG_ARG}${lang}`)) ?? 'en',
+  selectFiles: (): Promise<SelectedFile[]> => ipcRenderer.invoke('file:select'),
   // Modern Electron strips File.path; this is the only way to learn where a dropped file lives.
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   // Media into samples for either engine. `from` lets a stopped run resume: ffmpeg seeks there and decodes only
@@ -65,6 +66,11 @@ const api = {
   transcribeLocal: (samples: Float32Array, language: string | null): Promise<Transcription> =>
     ipcRenderer.invoke('local:run', samples, language),
   stopLocal: (): void => ipcRenderer.send('local:stop'),
+  // Who speaks when, over a whole file; `download` lets the speaker model come down first. Stopped by stopLocal.
+  diarize: (samples: Float32Array, download: boolean): Promise<Turn[]> =>
+    ipcRenderer.invoke('local:diarize', samples, download),
+  onSpeakersProgress: (listener: (percent: number) => void): (() => void) =>
+    subscribe('speakers:progress', (_event, percent: unknown) => listener(Number(percent))),
   // The engine settings without the key; the key goes one way only, inside an update.
   getAiSettings: (): Promise<AiSettings> => ipcRenderer.invoke('ai:settings'),
   setAiSettings: (update: AiSettingsUpdate): Promise<SettingsAnswer> => ipcRenderer.invoke('ai:settings:set', update),

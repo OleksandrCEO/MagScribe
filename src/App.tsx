@@ -5,6 +5,7 @@ import {
   ChevronDownIcon,
   ClipboardCopyIcon,
   DownloadIcon,
+  FileTextIcon,
   FileAudioIcon,
   InfoIcon,
   LanguagesIcon,
@@ -24,7 +25,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
 import { byName, formatSize, languageName, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
-import { THEMES, type Decoded, type ExportedAudio, type SelectedFile, type Theme } from '@/ipc';
+import { THEMES, type Decoded, type ExportedAudio, type SelectedFile, type Theme, type Transcription } from '@/ipc';
 import { MODELS } from '@/models';
 import type { AiTask, Prompts } from '@/prompts';
 import {
@@ -47,6 +48,7 @@ import {
   readTranslateLangs,
   readTranslateMode,
   SETUP_KEY,
+  SPEAKERS_KEY,
   TRANSLATE_MODE_KEY,
   withRecent,
   writeHistory,
@@ -58,9 +60,9 @@ import {
 } from '@/storage';
 import { decodeInBrowser, SAMPLE_RATE } from '@/pcm';
 import { extensionOf, kindOf, sortByKind } from '@/formats';
-import { DropZone, RecentList } from '@/PickScreen';
+import { DropZone, RecentList, type Option } from '@/PickScreen';
 import { Progress, type Bar } from '@/Progress';
-import { StatusLink, TranslationList } from '@/TranslationList';
+import { ListRow, StatusLink, TranslationList } from '@/TranslationList';
 import {
   assembleRun,
   countChapters,
@@ -70,15 +72,16 @@ import {
   runText,
   timecode,
   toTimedText,
+  withSpeakers,
   type Part,
   type Segment,
 } from '@/subtitles';
 import { connectionLabel, type AiSettings } from '@/api';
 import { useLocalModel } from '@/useLocalModel';
-import { useTranslations } from '@/useTranslations';
+import { finishedOnly, useTranslations, type Translations } from '@/useTranslations';
 import { pieceEngine, SPEECH_LANGS, transcribeInPieces, type Language } from '@/transcribe';
 import { cn } from 'cn';
-import { errorText } from '@/lib/utils';
+import { errorText, uniqueNames } from '@/lib/utils';
 
 const countWords = (text: string): number => (text.trim() ? text.trim().split(/\s+/).length : 0);
 
@@ -94,7 +97,7 @@ const themes: { value: Theme; Icon: typeof SunIcon }[] = [
 // One run, five ways to read it. A finished run always lands on the transcript; the rest are a click away.
 type View = 'transcript' | 'subtitles' | 'summary' | 'chapters' | 'translations';
 
-type Screen = View | 'pick' | 'audio';
+type Screen = View | 'pick' | 'audio' | 'files';
 
 // The text panel between the title and the pill, shared by the transcript editor and the rendered summary.
 const panelClass =
@@ -140,6 +143,8 @@ type Job =
   | { kind: 'reading' | 'exporting' | 'saving'; percent: number; step?: Step }
   // Either engine, piece by piece.
   | { kind: 'transcribing'; percent: number; step?: Step }
+  // Who speaks when, over the whole file; a percentage only while the speaker model comes down.
+  | { kind: 'speakers'; percent?: number; step?: Step }
   // The summary engine: work too, and minutes of it. A translation counts its languages.
   | { kind: 'ai'; task: AiTask; done?: number; total?: number };
 
@@ -149,9 +154,37 @@ type Step = { index: number; total: number };
 // Where a stopped run picks up: a file of the list, and a second of it (only ever past 0 for a single file).
 type Resume = { index: number; at: number };
 
+/** One text with everything made out of it: a file of its own, or a whole run of several in one. */
+type Result = {
+  name: string; // what it is called on screen and saved as, no two alike in one run
+  ready: boolean; // its file has been transcribed to the end
+  text: string;
+  segments: Segment[]; // timestamped speech, behind the subtitles and chapters
+  subtitles: string; // the .srt itself, so it can be fixed up before saving
+  summary: string;
+  chapters: string;
+  translations: Translations;
+};
+
+const blankResult = (name: string): Result => ({
+  name,
+  ready: false,
+  text: '',
+  segments: [],
+  subtitles: '',
+  summary: '',
+  chapters: '',
+  translations: {},
+});
+
+const NO_RESULT = blankResult('');
+
+const stem = (name: string): string => name.replace(/\.[^.]+$/, '');
+
 export default function App() {
   const [files, setFiles] = useState<SelectedFile[]>([]); // in the order a run takes them; most often one
-  const [merge, setMerge] = useState(false); // several files as one recording: timings run on, no rules between
+  const [merge, setMerge] = useState(false); // several files in one text; without it each has results of its own
+  const [asOne, setAsOne] = useState(false); // and in one text as one recording: timings run on, no rules between
   const [fresh, setFresh] = useState(false); // picked and not run yet: a run sent back here shows no file list
   // Hidden is only hidden: the runs are still recorded, so the list is all there when it is shown again.
   const [showHistory, setShowHistory] = useState(() => readSetting(HISTORY_MODE_KEY, HISTORY_MODES, 'on') === 'on');
@@ -170,19 +203,21 @@ export default function App() {
   const [setupDone, setSetupDone] = useState(() => readSetting(SETUP_KEY, ['done'], '') === 'done');
   const [prompts, setPrompts] = useState<Prompts>(readPrompts); // the instructions the summary engine gets
   const [language, setLanguage] = useState<Language>('uk');
+  const [speakers, setSpeakers] = useState(() => readSetting(SPEAKERS_KEY, ['on', 'off'], 'off') === 'on');
+  const skipSpeakers = useRef(false); // a stop while the voices are told apart drops only that step
   // Opened subtitles are in a language nobody named: none is skipped when translating, the original has no code.
   // The speech language stays as chosen for the next run; a click on it names the opened file's language too.
   const [unknownLang, setUnknownLang] = useState(false);
   const [job, setJob] = useState<Job | null>(null); // the one thing the window is doing, or nothing
-  const [transcript, setTranscript] = useState('');
-  // A run has put its text on screen. Separate from `transcript` because the panel is editable: selecting all
+  // What the run gives: one result, or one per file when the files are kept separate. `opened` is the one on screen,
+  // null while the list of them is; the ref is for a job that ends after the person has gone elsewhere.
+  const [results, setResults] = useState<Result[]>([]);
+  const [opened, setOpened] = useState<number | null>(0);
+  const openedNow = useRef<number | null>(0);
+  // A run has put something on screen. Separate from the text because the panel is editable: selecting all
   // and cutting is a legitimate thing to do, and it must not throw the window back to the file picker.
   const [ran, setRan] = useState(false);
-  const [segments, setSegments] = useState<Segment[]>([]); // timestamped speech, behind the subtitles and chapters
-  const [subtitles, setSubtitles] = useState(''); // the .srt itself, so it can be fixed up before saving
   const [elapsed, setElapsed] = useState<number | null>(null); // seconds the last finished run took
-  const [summary, setSummary] = useState('');
-  const [chapters, setChapters] = useState('');
   const [translateMode, setTranslateMode] = useState<TranslateMode>(readTranslateMode);
   const [translateLangs, setTranslateLangs] = useState<string[]>(readTranslateLangs); // ticked for `pick`
   const [view, setView] = useState<View>('transcript'); // each result has its own screen over the transcript
@@ -240,16 +275,23 @@ export default function App() {
     return () => latestJob.current !== mine;
   };
 
-  const file = files[0] ?? null; // the one file, or the first of several
   const batch = files.length > 1;
-  const stem = (name: string): string => name.replace(/\.[^.]+$/, '');
-  // What the results are saved as: the first file's name, and how many more came with it.
-  const baseName = file ? `${stem(file.name)}${batch ? s.ui.andMore(files.length - 1) : ''}` : '';
-  const hasTrack = !batch && file !== null && kindOf(file.name) === 'media'; // nor do subtitles and text
+  const separate = results.length > 1; // a result per file, in the files' order
+  const { text: transcript, segments, subtitles, summary, chapters, translations, name: resultName } =
+    (opened === null ? undefined : results[opened]) ?? NO_RESULT;
+  // The file on screen: the one opened from the list, the only one, or the first of several.
+  const file = files[separate ? (opened ?? 0) : 0] ?? null;
+  // What several files in one text are called: the first file's name, and how many more came with it.
+  const joinedName = file ? `${stem(file.name)}${batch ? s.ui.andMore(files.length - 1) : ''}` : '';
+  const baseName = resultName || joinedName;
+  // Several files in one text have no track of their own, nor do subtitles and text.
+  const hasTrack = (!batch || (separate && opened !== null)) && file !== null && kindOf(file.name) === 'media';
+
+  const changeAt = (index: number, change: (current: Result) => Partial<Result>): void =>
+    setResults((all) => all.map((each, at) => (at === index ? { ...each, ...change(each) } : each)));
   const original = unknownLang ? null : language; // the subtitles' own language, null when nobody knows it
 
   const {
-    translations,
     rows,
     done: doneTranslations,
     missing,
@@ -260,11 +302,11 @@ export default function App() {
     translate,
     targets,
     saveAll,
-    dropUnfinished,
     edit: editTranslation,
-    reset: resetTranslations,
   } = useTranslations({
     s,
+    translations,
+    setTranslations: (change) => changeAt(opened ?? 0, (current) => ({ translations: change(current.translations) })),
     subtitles,
     original,
     mode: translateMode,
@@ -290,6 +332,9 @@ export default function App() {
             : current,
         ),
       ),
+      window.api.onSpeakersProgress((percent) =>
+        setJob((current) => (current?.kind === 'speakers' ? { ...current, percent } : current)),
+      ),
       window.api.onCloseAsk(() => setCloseAsked(true)),
     ];
 
@@ -301,7 +346,12 @@ export default function App() {
     window.api.setTheme(theme);
   }, [theme]);
 
+  useEffect(() => {
+    openedNow.current = opened;
+  }, [opened]);
+
   useEffect(() => writePrompts(prompts), [prompts]);
+  useEffect(() => writeSetting(SPEAKERS_KEY, speakers ? 'on' : 'off'), [speakers]);
   useEffect(() => writeSetting(TRANSLATE_MODE_KEY, translateMode), [translateMode]);
   useEffect(() => writeTranslateLangs(translateLangs), [translateLangs]);
 
@@ -332,24 +382,24 @@ export default function App() {
     setDragging(false);
   };
 
-  const clearResults = (keepText = false): void => {
-    if (!keepText) {
-      setTranscript('');
-      setRan(false);
-      setElapsed(null);
-      setAudio(null);
-      setResumeAt(null);
-      // A click still waiting for the model was about the old file: it must not start on the new one.
-      setPending(false);
-      pendingFrom.current = undefined;
-      setUnknownLang(false);
-    }
-    setSegments([]);
-    setSubtitles('');
-    setSummary('');
-    setChapters('');
-    resetTranslations();
+  /** Puts a result on screen, its text first; null is the list of them. */
+  const openResult = (index: number | null): void => {
+    setOpened(index);
+    setOpenCode(null);
     setView('transcript');
+  };
+
+  const clearResults = (): void => {
+    setResults([]);
+    openResult(0);
+    setRan(false);
+    setElapsed(null);
+    setAudio(null);
+    setResumeAt(null);
+    // A click still waiting for the model was about the old file: it must not start on the new one.
+    setPending(false);
+    pendingFrom.current = undefined;
+    setUnknownLang(false);
   };
 
   /**
@@ -377,10 +427,9 @@ export default function App() {
     setFiles([doc]);
     setFresh(false);
     clearResults();
-    setTranscript(run.text);
+    const { text, segments: lines, srt } = run;
+    setResults([{ ...blankResult(stem(doc.name)), ready: true, text, segments: lines, subtitles: srt }]);
     setRan(true);
-    setSegments(run.segments);
-    setSubtitles(run.srt);
     if (kind === 'subtitles') {
       setView('subtitles');
       setUnknownLang(true);
@@ -447,13 +496,19 @@ export default function App() {
   /** Stops whatever is running and keeps whatever it has already produced. */
   const stop = (): void => {
     setConfirming(false);
+    // The text is there by now: the stop drops only the speakers, and the run ends with the text as it is.
+    if (job?.kind === 'speakers') {
+      skipSpeakers.current = true;
+      window.api.stopLocal();
+      return;
+    }
     latestJob.current += 1;
     setJob(null);
     // A summary run has nothing to resume: cancel it and drop its answer. A stopped translation keeps the finished
     // languages and forgets the rest, so «Перекласти» offers them again.
     if (job?.kind === 'ai') {
       window.api.cancelEngines();
-      dropUnfinished();
+      setResults((all) => all.map((each) => ({ ...each, translations: finishedOnly(each.translations) })));
       return;
     }
     window.api.cancelAudio(); // kills ffmpeg if we are still converting
@@ -495,36 +550,64 @@ export default function App() {
   };
 
   /**
-   * The files one after another, every one through the same read and the same engine, into one text and one .srt.
-   * Apart, each file keeps its own timings and a rule stands between files; merged, they read as one recording.
+   * A file's text with its speakers named. A failure costs the speakers, not the text: it is said, and the file
+   * comes back as it was; so does a stop, which in this step means «without speakers».
+   */
+  const withVoices = async (file: Transcription, samples: Float32Array, at?: Step): Promise<Transcription> => {
+    setJob({ kind: 'speakers', step: at });
+    skipSpeakers.current = false;
+    try {
+      return withSpeakers(file, await window.api.diarize(samples, true), s.speakers.name);
+    } catch (error) {
+      if (!skipSpeakers.current) failWith(error);
+      return file;
+    }
+  };
+
+  /**
+   * The files one after another, every one through the same read and the same engine. Separate, each has a result of
+   * its own and the list of them is on screen; otherwise they make one text and one .srt, where each file keeps its
+   * name and its own timings, or, as one recording, the timings run on.
    * `from` picks a stopped run up: at a file of the list, or at a second of a single file, keeping what is done.
    */
   const startTranscription = async (from?: Resume, local = true): Promise<void> => {
     const list = files;
     if (list.length === 0) return;
-    const merged = merge && list.length > 1;
+    const several = list.length > 1;
+    const apart = several && !merge;
+    const merged = several && merge && asOne;
     localRun.current = local;
 
     const resuming = from !== undefined;
-    clearResults(resuming);
     const first = from?.index ?? 0;
     const done = resuming ? parts.current.slice(0, first) : [];
     // A single file picked up mid-way: its text so far stays, the rest is appended, and its timings are lost —
     // half an .srt is worse than none.
     const kept = from !== undefined && from.at > 0 ? `${transcript.trimEnd()} ` : '';
-    const textOf = (finished: { text: string }[]): string => runText(finished.map(({ text }) => text), merged);
-    const step = (index: number): Step | undefined => (list.length > 1 ? { index, total: list.length } : undefined);
+    const nameAt = (index: number): string | undefined => (several ? list[index].name : undefined);
+    const step = (index: number): Step | undefined => (several ? { index, total: list.length } : undefined);
+    const show = (finished: Pick<Part, 'name' | 'text'>[]): void => {
+      changeAt(0, () => ({ text: runText(finished, merged) }));
+      setRan(true);
+    };
+    if (!resuming) clearResults();
+    if (!apart) {
+      // A resumed run keeps the text it has; what was made out of that text is about to be out of date.
+      setResults([{ ...blankResult(joinedName), text: resuming ? transcript : '' }]);
+      openResult(0);
+    } else if (!resuming) {
+      setResults(uniqueNames(list.map((each) => stem(each.name))).map(blankResult));
+      openResult(null);
+      setRan(true); // the list is on screen from the start: it says which file is on
+    }
     // A run that broke on one file of several keeps the files before it, and can pick up at the broken one. A
     // single file picks up where its text got to, as after a stop: a failed request need not cost the whole file.
     const keepDone = (index: number): void => {
-      if (list.length < 2) {
+      if (!several) {
         setResumeAt(covered.current > 0 ? { index: 0, at: covered.current } : null);
         return;
       }
-      if (done.length > 0) {
-        setTranscript(textOf(done));
-        setRan(true);
-      }
+      if (!apart && done.length > 0) show(done);
       setResumeAt({ index, at: 0 });
     };
 
@@ -563,21 +646,29 @@ export default function App() {
           // Once a piece, not a token: every one is painted, so a stop or a failure leaves the text as far as
           // `covered` says it goes.
           onPartial: (text) => {
-            setTranscript(textOf([...done, { text: kept + text }]));
-            setRan(true);
+            if (!apart) show([...done, { name: nameAt(index), text: kept + text }]);
           },
         });
         if (!result) return; // stopped, or the model went away — the stop and the status line already said so
 
-        done.push({ text: kept + result.text, segments: at > 0 ? [] : result.segments, duration: decoded.duration });
+        // A file picked up mid-way has lost its timings, and with them anything to hang the voices on.
+        const named = speakers && at === 0 ? await withVoices(result, decoded.samples, step(index)) : result;
+        if (stopped()) return;
+        const part = { text: kept + named.text, segments: at > 0 ? [] : named.segments, duration: decoded.duration };
+        done.push({ ...part, name: nameAt(index) });
         parts.current = [...done];
+        if (apart) {
+          const { text, segments: lines, srt } = assembleRun([part], false);
+          changeAt(index, () => ({ ready: true, text, segments: lines, subtitles: srt }));
+        }
       }
 
       const run = assembleRun(done, merged);
-      setTranscript(run.text);
-      setRan(true);
-      setSegments(kept ? [] : run.segments);
-      setSubtitles(kept ? '' : run.srt);
+      if (!apart) {
+        const timed = kept ? { segments: [], subtitles: '' } : { segments: run.segments, subtitles: run.srt };
+        changeAt(0, () => ({ ready: true, text: run.text, ...timed }));
+        setRan(true);
+      }
       setResumeAt(null);
       // eslint-disable-next-line react-hooks/purity -- see startedAt above
       setElapsed(Math.round((Date.now() - startedAt.current) / 1000));
@@ -688,8 +779,19 @@ export default function App() {
     }
   };
 
+  /** The files of the list into one folder: the texts, the subtitles, or both. */
+  const saveResults = async (chosen: { name: string; text: string }[]): Promise<void> => {
+    try {
+      const saved = await window.api.saveFiles(chosen);
+      if (saved !== null) toast.success(s.toast.savedFiles(saved));
+    } catch (error) {
+      failWith(error);
+    }
+  };
+
   // Both stages run on the summary engine in main: a summary of the plain text, chapters of the timed lines.
   const runAi = async (task: 'summary' | 'chapters'): Promise<void> => {
+    const index = opened ?? 0;
     const stopped = beginJob();
     setJob({ kind: 'ai', task });
     try {
@@ -699,9 +801,8 @@ export default function App() {
         prompts[task],
       );
       if (stopped()) return; // stopped while the engine was writing: the answer is not wanted any more
-      if (task === 'summary') setSummary(text);
-      else setChapters(text);
-      setView(task);
+      changeAt(index, () => ({ [task]: text }));
+      if (openedNow.current === index) setView(task); // the answer waits with its file when another one is open
     } catch (error) {
       if (stopped()) return; // our own kill, not a failure
       failWith(error);
@@ -727,6 +828,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, device, busy]);
 
+  /** Where a file with no result yet has got to, for the list; a stopped run leaves the rest untranscribed. */
+  const fileState = (index: number): 'queued' | 'running' | 'none' => {
+    const step = job === null || job.kind === 'ai' ? undefined : job.step;
+    if (step === undefined || index < step.index) return 'none';
+    return index === step.index ? 'running' : 'queued';
+  };
+
   const ofFiles = (step?: Step): string => (step ? s.job.ofFiles(step.index + 1, step.total) : '');
 
   /** The job in words, or — when there is no job — whatever the model itself is still doing. */
@@ -745,6 +853,10 @@ export default function App() {
         return { label: s.job.audioFile, value: current.percent };
       case 'transcribing':
         return { label: s.job.transcribing + ofFiles(current.step), value: current.percent };
+      case 'speakers':
+        return current.percent === undefined
+          ? { label: s.job.speakers + ofFiles(current.step) }
+          : { label: s.job.speakersModel, value: current.percent };
       case 'ai':
         if (current.task === 'translate') {
           const { done = 0, total = 1 } = current;
@@ -767,7 +879,7 @@ export default function App() {
   const status = busy
     ? s.status.awake
     : viaApi || device
-      ? transcript || audio
+      ? ran || audio
         ? s.status.done
         : viaApi
           ? s.status.api
@@ -788,7 +900,12 @@ export default function App() {
   // What the window is about right now: picking a file, reading what a run produced, or holding an exported track.
   const stage = audio || job?.kind === 'exporting' ? 'audio' : ran || running ? 'text' : 'pick';
   // Nothing switches the view by itself: a run ends on the transcript, and the pill opens the rest.
-  const screen: Screen = stage === 'text' ? view : stage;
+  const screen: Screen = stage === 'text' ? (opened === null ? 'files' : view) : stage;
+  const finished = results.filter(({ ready }) => ready);
+  const textFiles = finished.map(({ name, text }) => ({ name: `${name}.txt`, text }));
+  const srtFiles = finished.flatMap(({ name, segments: lines, subtitles: srt }) =>
+    lines.length > 0 ? [{ name: `${name}.srt`, text: srt }] : [],
+  );
   const done = transcript !== '' && !running; // the text can still be copied and saved while the engine thinks
   const onSubtitles = screen === 'subtitles'; // the text screen and the .srt screen share one set of buttons
 
@@ -796,7 +913,7 @@ export default function App() {
   // The page name leads the system title bar, the app name follows it, the way a browser tab reads.
   const screenTitle = job?.kind === 'exporting'
     ? s.screen.conversion
-    : job?.kind === 'reading' || job?.kind === 'transcribing'
+    : job?.kind === 'reading' || job?.kind === 'transcribing' || job?.kind === 'speakers'
       ? s.screen.transcription
       : { pick: '', ...s.screen }[screen];
 
@@ -814,10 +931,8 @@ export default function App() {
           ? openSrt
           : transcript;
   const setPanelText = (text: string): void => {
-    if (screen === 'subtitles') setSubtitles(text);
-    else if (screen === 'chapters') setChapters(text);
-    else if (screen === 'translations') editTranslation(text);
-    else setTranscript(text);
+    if (screen === 'translations') editTranslation(text);
+    else changeAt(opened ?? 0, () => ({ [screen === 'subtitles' || screen === 'chapters' ? screen : 'text']: text }));
   };
 
   /** Somewhere up the trail; a translation left open is closed on the way, so the list is what comes back. */
@@ -829,7 +944,8 @@ export default function App() {
   // The way back, under the title: the screens this one was opened from, each a link.
   const textCrumb = { label: s.screen.transcript, onClick: () => go('transcript') };
   const subtitlesCrumb = { label: s.screen.subtitles, onClick: () => go('subtitles') };
-  const trail =
+  const filesCrumb = { label: s.screen.files, onClick: () => openResult(null) };
+  const within =
     screen === 'subtitles' || screen === 'summary'
       ? [textCrumb]
       : screen === 'chapters'
@@ -842,9 +958,20 @@ export default function App() {
             ]
           : [];
 
+  const trail = separate && screen !== 'files' ? [filesCrumb, ...within] : within;
+
   // The history steps aside while the list shows the picked files. With the history off, a run that stopped or
   // failed before any text keeps the list on screen: nothing else would show what «Транскрибувати» is about to take.
   const showCard = files.length > 0 && (fresh || (!showHistory && stage === 'pick'));
+
+  const mergeOptions: Option[] = [
+    { label: s.ui.merge, hint: merge ? s.ui.mergeOn : s.ui.mergeOff, on: merge, onChange: setMerge },
+    ...(merge ? [{ label: s.ui.asOne, hint: s.ui.asOneHint, on: asOne, onChange: setAsOne, nested: true }] : []),
+  ];
+  const runOptions: Option[] = [
+    { label: s.speakers.title, hint: s.speakers.hint, on: speakers, onChange: setSpeakers },
+    ...(batch ? mergeOptions : []),
+  ];
 
   const dropZone: ReactNode = (
     <DropZone
@@ -852,7 +979,7 @@ export default function App() {
       dragging={dragging}
       onChoose={chooseFile}
       list={showCard ? { files, onChange: setFiles } : null}
-      merge={showCard && batch ? { on: merge, onChange: setMerge } : null}
+      options={showCard ? runOptions : []}
     />
   );
 
@@ -926,7 +1053,8 @@ export default function App() {
           : `${languageName(openCode, uiLang)} · SRT · ${s.cues(countCues(openSrt))}`;
     }
     if (audio) return `OGG · Opus · ${formatSize(audio.size, s)}`;
-    if (batch) return `${s.files(files.length)} · ${formatSize(files.reduce((sum, each) => sum + each.size, 0), s)}`;
+    if (batch && on !== 'files' && separate) return s.words(countWords(transcript));
+    if (batch) return `${on === 'files' ? '' : `${s.files(files.length)} · `}${formatSize(files.reduce((sum, each) => sum + each.size, 0), s)}`;
     return file && `${formatSize(file.size, s)} · ${extensionOf(file.name).toUpperCase()}`;
   };
 
@@ -940,6 +1068,15 @@ export default function App() {
       wide={busy && stage === 'text' ? s.pill.transcribing : pending ? s.pill.waitingForModel : undefined}
       disabled={cannotStart}
       onClick={() => startOrWait()}
+    />
+  );
+
+  const resumeButton: ReactNode = resumeAt !== null && (
+    <PillButton
+      icon={<PlayIcon />}
+      label={batch ? s.pill.resumeFile(resumeAt.index + 1) : s.pill.resumeFrom(timecode(resumeAt.at))}
+      disabled={cannotStart}
+      onClick={() => startOrWait(resumeAt)}
     />
   );
 
@@ -976,7 +1113,7 @@ export default function App() {
             <div className="mx-auto flex min-h-0 w-170 max-w-full flex-1 flex-col">
               <div className="mb-1.5 flex items-center justify-center gap-2">
                 <h1 className="min-w-0 text-center text-[26px] leading-tight font-semibold tracking-[-0.02em] break-words">
-                  {baseName}
+                  {screen === 'files' ? s.files(results.length) : baseName}
                 </h1>
                 {/* The export screen has its own save button; everywhere else the track hides behind this one. */}
                 {stage !== 'audio' && hasTrack && (
@@ -1021,9 +1158,12 @@ export default function App() {
                   </span>
                 ))}
                 {metaLine(screen)}
-                {screen === 'transcript' &&
+                {(screen === 'files' || (screen === 'transcript' && !separate)) &&
                   elapsed !== null &&
-                  s.ui.transcribedIn(timecode(elapsed), s.words(countWords(transcript)))}
+                  s.ui.transcribedIn(
+                    timecode(elapsed),
+                    s.words(results.reduce((sum, { text }) => sum + countWords(text), 0)),
+                  )}
               </p>
 
               {screen === 'audio' ? (
@@ -1036,6 +1176,17 @@ export default function App() {
               ) : screen === 'summary' ? (
                 <div className={cn(panelClass, 'markdown')}>
                   <Markdown>{summary}</Markdown>
+                </div>
+              ) : screen === 'files' ? (
+                <div className={cn(panelClass, 'px-3 py-3')}>
+                  {results.map(({ name, ready, text }, index) => (
+                    <ListRow
+                      key={name}
+                      name={name}
+                      status={ready ? s.words(countWords(text)) : s.fileState[fileState(index)]}
+                      onClick={ready ? () => openResult(index) : undefined}
+                    />
+                  ))}
                 </div>
               ) : showList ? (
                 <TranslationList
@@ -1199,6 +1350,30 @@ export default function App() {
                 />
               </>
             )}
+            {screen === 'files' && (
+              <>
+                {resumeButton}
+                <PillButton
+                  icon={<FileTextIcon />}
+                  label={s.pill.saveTexts}
+                  disabled={busy || textFiles.length === 0}
+                  onClick={() => void saveResults(textFiles)}
+                />
+                <PillButton
+                  icon={<CaptionsIcon />}
+                  label={s.pill.saveSubtitles}
+                  disabled={busy || srtFiles.length === 0}
+                  onClick={() => void saveResults(srtFiles)}
+                />
+                <PillButton
+                  lead
+                  icon={<DownloadIcon />}
+                  label={s.pill.saveEverything}
+                  disabled={busy || textFiles.length === 0}
+                  onClick={() => void saveResults([...textFiles, ...srtFiles])}
+                />
+              </>
+            )}
             {/* The text and the .srt are the same run, so they share one row: copy, save, swap, and what is next. */}
             {(screen === 'transcript' || onSubtitles) && (
               <>
@@ -1208,14 +1383,7 @@ export default function App() {
                   label: onSubtitles ? s.pill.saveSrt : s.pill.saveTxt,
                   disabled: !done,
                 })}
-                {resumeAt !== null && (
-                  <PillButton
-                    icon={<PlayIcon />}
-                    label={batch ? s.pill.resumeFile(resumeAt.index + 1) : s.pill.resumeFrom(timecode(resumeAt.at))}
-                    disabled={cannotStart}
-                    onClick={() => startOrWait(resumeAt)}
-                  />
-                )}
+                {!separate && resumeButton}
                 {/* The way back from the .srt is the trail under the title, so this place goes to the translations. */}
                 {segments.length > 0 && !onSubtitles && (
                   <PillButton

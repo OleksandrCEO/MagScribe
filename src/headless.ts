@@ -8,7 +8,7 @@
  * nothing. Main writes the files; this hands it the results.
  */
 import { connectionLabel } from '@/api';
-import type { CliJob, CliResult } from '@/cli';
+import { nameOf, type CliJob, type CliResult } from '@/cli';
 import { kindOf } from '@/formats';
 import { languageName, STRINGS, UI_LANGS, type Strings } from '@/i18n';
 import { MODEL_IDS, MODELS, recommendedModel } from '@/models';
@@ -20,6 +20,7 @@ import {
   readSetting,
   readTranslateLangs,
   readTranslateMode,
+  SPEAKERS_KEY,
   translateTargets,
 } from '@/storage';
 import {
@@ -30,6 +31,7 @@ import {
   toTimedText,
   TRANSLATE_AT_ONCE,
   translateInto,
+  withSpeakers,
   type Part,
   type Run,
 } from '@/subtitles';
@@ -52,6 +54,7 @@ const transcribe = async (job: CliJob, s: Strings): Promise<Run> => {
   }
 
   window.api.onAudioProgress(percentLog(s.cli.reading));
+  const speakers = readSetting(SPEAKERS_KEY, ['on', 'off'], 'off') === 'on';
   const parts: Part[] = [];
   for (const [index, file] of job.files.entries()) {
     if (job.files.length > 1) window.api.cliLog(s.cli.file(index + 1, job.files.length, file));
@@ -61,7 +64,11 @@ const transcribe = async (job: CliJob, s: Strings): Promise<Run> => {
       onPartial: () => undefined,
     });
     if (!result) throw new Error('stopped'); // nothing here stops a run; the engine went away
-    parts.push({ text: result.text, segments: result.segments, duration });
+    if (speakers) window.api.cliLog(s.job.speakers);
+    // Unlike the window, a failure here fails the run: a script asked for speakers and gets them or an error.
+    const named = speakers ? withSpeakers(result, await window.api.diarize(samples, false), s.speakers.name) : result;
+    const name = job.files.length > 1 ? nameOf(file) : undefined;
+    parts.push({ name, text: named.text, segments: named.segments, duration });
   }
   return assembleRun(parts, job.merge && parts.length > 1);
 };

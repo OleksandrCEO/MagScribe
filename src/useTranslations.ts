@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import type { Strings } from '@/i18n';
 import { errorText, inPool } from '@/lib/utils';
 import { translateTargets, type TranslateMode } from '@/storage';
-import { srtParts, TRANSLATE_AT_ONCE, translateInto } from '@/subtitles';
+import { countCues, srtParts, TRANSLATE_AT_ONCE, translateInto } from '@/subtitles';
 
 // One language of the translations screen: waiting for its turn, with the engine, done, or refused.
 export type Translation =
@@ -11,8 +11,20 @@ export type Translation =
   | { state: 'done'; srt: string }
   | { state: 'failed'; error: string };
 
+export type Translations = Record<string, Translation>; // keyed by language code
+
+/** What a stopped run leaves: the languages it finished. The rest are forgotten, so «Перекласти» offers them again. */
+export const finishedOnly = (translations: Translations): Translations =>
+  Object.fromEntries(
+    Object.entries(translations).filter(([, each]) => each.state === 'done' || each.state === 'failed'),
+  );
+
 type Options = {
   s: Strings;
+  // The translations of the file on screen, kept with its other results. The setter stays with that file, so a run
+  // goes on writing there after another one is opened.
+  translations: Translations;
+  setTranslations: (change: (current: Translations) => Translations) => void;
   subtitles: string; // the .srt as it stands in the panel, edits included
   original: string | null; // the subtitles' own language, null when nobody knows it
   mode: TranslateMode;
@@ -28,10 +40,10 @@ type Options = {
 /**
  * The translations of the subtitles, one per language in the YouTube way: which languages the settings ask for,
  * the run that translates them a few at a time on the summary engine, the one open in the panel, and the save of
- * them all. A stop is the window's (`work`); `dropUnfinished` is its half here.
+ * them all. A stop is the window's (`work`), and `finishedOnly` is what it leaves here.
  */
-export function useTranslations({ s, subtitles, original, mode, langs, prompt, baseName, work, onError }: Options) {
-  const [translations, setTranslations] = useState<Record<string, Translation>>({}); // keyed by language code
+export function useTranslations(options: Options) {
+  const { s, translations, setTranslations, subtitles, original, mode, langs, prompt, baseName, work, onError } = options;
   const [openCode, setOpenCode] = useState<string | null>(null); // the language open on the translations screen
 
   // The languages the button translates into; the subtitles' own is skipped.
@@ -50,11 +62,11 @@ export function useTranslations({ s, subtitles, original, mode, langs, prompt, b
   /** Every language on its own, a few at a time, on the summary engine; see `translateInto` for one language. */
   const translate = async (codes: string[]): Promise<void> => {
     const parts = srtParts(subtitles);
-    if (parts.flat().length === 0 || codes.length === 0) return;
+    if (countCues(subtitles) === 0 || codes.length === 0) return;
     let finished = 0;
 
     const stopped = work.begin();
-    const queued: Record<string, Translation> = Object.fromEntries(codes.map((code) => [code, { state: 'queued' }]));
+    const queued: Translations = Object.fromEntries(codes.map((code) => [code, { state: 'queued' }]));
     setTranslations((current) => ({ ...current, ...queued }));
     work.show(0, codes.length);
 
@@ -110,21 +122,9 @@ export function useTranslations({ s, subtitles, original, mode, langs, prompt, b
     setOpenCode,
     translate,
     saveAll,
-    /** A stopped run keeps the finished languages and forgets the rest, so «Перекласти» offers them again. */
-    dropUnfinished: (): void =>
-      setTranslations((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([, each]) => each.state === 'done' || each.state === 'failed'),
-        ),
-      ),
     /** The open translation, edited in the panel. */
     edit: (srt: string): void => {
       if (openCode !== null) setTranslations((current) => ({ ...current, [openCode]: { state: 'done', srt } }));
-    },
-    /** Another file, or another run of it: nothing translated is about it any more. */
-    reset: (): void => {
-      setTranslations({});
-      setOpenCode(null);
     },
   };
 }

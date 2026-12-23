@@ -62,6 +62,7 @@ import { transcribeApi } from './speech';
 import {
   cancelPrepare,
   deleteLocal,
+  diarizeLocal,
   localGpu,
   localStates,
   prepareLocal,
@@ -618,6 +619,14 @@ ipcMain.handle('local:run', (_event, samples: unknown, language: unknown) =>
   runLocal(requireSamples(samples, LOCAL_CHUNK_S, 'local:run'), requireLanguage(language, 'local:run')),
 );
 ipcMain.on('local:stop', stopLocal);
+// Who speaks when, over a whole file at once; the speaker model's first download reports to the window that asked.
+ipcMain.handle('local:diarize', (event, samples: unknown, download: unknown) =>
+  diarizeLocal(
+    requireSamples(samples, Infinity, 'local:diarize'),
+    download === true,
+    reportTo(event.sender, 'speakers:progress'),
+  ),
+);
 
 // Subtitles and text the window opens as they are; a few MB is hours of subtitles, and a huge log would only freeze
 // the text panel.
