@@ -11,8 +11,8 @@
       # with every commit, and the hash exists only once the release does — so the two are bumped together
       # afterwards. See "Release" in CLAUDE.md.
       release = {
-        version = "1.1.7";
-        hash = "sha256-poTC62YHKGnTLx7y2yOOuPRmlsmTdCRtSsqr8j416q4=";
+        version = "1.2.1";
+        hash = "sha256-kT8lddVyUJ4tVmajqOerYlIEbWp9UaG0BONrqBS38xY=";
       };
       releases = "https://github.com/OleksandrCEO/MagScribe/releases/download";
     in
