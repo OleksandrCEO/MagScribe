@@ -9,6 +9,7 @@ import { MakerRpm } from '@electron-forge/maker-rpm';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
+import { bundleFfmpeg } from './packaging/ffmpeg';
 
 // The local engine is not bundled (see src/local.ts): its binding, koffi and the native packages npm installed
 // for this platform go into the package's node_modules, which the Vite plugin otherwise leaves out.
@@ -22,8 +23,8 @@ const config: ForgeConfig = {
     // outside it, in app.asar.unpacked.
     asar: { unpack: '{**/*.node,**/node_modules/@transcribe-cpp/**}' },
     // The OFL (fonts) and the MIT/ISC notices have to accompany the app itself, not just the repository, so
-    // the file lands next to the binary as <app>/resources/THIRD-PARTY-LICENSES.md. ffmpeg is deliberately
-    // not here: the app uses the system's own copy — see src/audio.ts.
+    // the file lands next to the binary as <app>/resources/THIRD-PARTY-LICENSES.md. On Windows and macOS
+    // ffmpeg lands beside it with its own licences, see the hook below.
     // icon.png is read at runtime for the window icon: the asar keeps only the bundle (see src/main.ts).
     // bin/magscribe is the macOS command line, which the app menu links into /usr/local/bin; Windows writes its
     // own on install (src/squirrel.ts), deb/rpm link /usr/bin/magscribe, Nix wraps the binary.
@@ -36,7 +37,9 @@ const config: ForgeConfig = {
   },
   rebuildConfig: {},
   hooks: {
-    packageAfterCopy: async (_config, buildPath) => {
+    packageAfterCopy: async (_config, buildPath, _electronVersion, platform, arch) => {
+      // buildPath is <resources>/app, which becomes the asar; ffmpeg has to stay outside it to be run.
+      await bundleFfmpeg(platform, arch, path.join(buildPath, '..', 'ffmpeg'));
       for (const name of ENGINE_MODULES) {
         await fs.promises.cp(path.join('node_modules', name), path.join(buildPath, 'node_modules', name), {
           recursive: true,
@@ -67,8 +70,10 @@ const config: ForgeConfig = {
       },
     }),
     new MakerZIP({}, ['darwin']),
-    new MakerRpm({ options: { icon: './assets/icon.png' } }),
-    new MakerDeb({ options: { icon: './assets/icon.png' } }),
+    // ffmpeg comes with the package from the distribution. Fedora has it under two names (ffmpeg-free, RPM Fusion's
+    // ffmpeg), so the rpm asks for the program and not for a package.
+    new MakerRpm({ options: { icon: './assets/icon.png', requires: ['/usr/bin/ffmpeg'] } }),
+    new MakerDeb({ options: { icon: './assets/icon.png', depends: ['ffmpeg'] } }),
   ],
   plugins: [
     new VitePlugin({

@@ -10,21 +10,17 @@ import { parseClock } from './subtitles';
 import { findOnPath } from './executables';
 
 /*
- * The system's ffmpeg, looked up on PATH.
- *
- * We deliberately do not ship a binary: the prebuilt static builds are GPLv3 (their x264/x265 encoders force
- * it), and conveying one would oblige us to publish matching sources for ffmpeg and every library linked into
- * it — for capability this app never uses. It only decodes to raw PCM and encodes Opus. The distro's own copy
- * is the user's own copy, so nothing is conveyed and nothing is owed.
+ * The system's ffmpeg from PATH, else the one packed with the app on Windows and macOS (packaging/ffmpeg.ts): our own
+ * LGPL build, since the common static ones are GPLv3. The Linux packages carry none: the distribution has it.
  */
-let ffmpegPath: string | null | undefined; // undefined: PATH not searched yet
+let ffmpegPath: string | null = null;
 
-/** Absolute path to ffmpeg, or null when the system has none. Re-checked after a failed lookup, so the user
+/** Absolute path to ffmpeg, or null when there is none. Re-checked after a failed lookup, so the user
  *  can install ffmpeg and carry on without restarting the app. */
-export const ffmpegBinary = (): string | null => {
-  if (ffmpegPath === undefined || ffmpegPath === null) ffmpegPath = findOnPath('ffmpeg');
-  return ffmpegPath;
-};
+export const ffmpegBinary = (): string | null =>
+  (ffmpegPath ??=
+    findOnPath('ffmpeg')
+    ?? findOnPath('ffmpeg', { ...process.env, PATH: path.join(process.resourcesPath, 'ffmpeg', 'bin') }));
 
 type OnProgress = (percent: number) => void;
 

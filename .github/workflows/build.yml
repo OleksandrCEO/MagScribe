@@ -47,6 +47,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y rpm fakeroot
       - run: npm ci
       - run: npm run make
+      # Windows and macOS carry an ffmpeg of their own (packaging/ffmpeg.ts): it has to start with its libraries and
+      # write the Opus the app saves.
+      - name: Try the packed ffmpeg
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          ffmpeg=$(find out/magscribe-* -path '*/ffmpeg/bin/ffmpeg*' -type f)
+          "$ffmpeg" -hide_banner -loglevel error -f lavfi -i sine=duration=1 -c:a libopus -f ogg "$RUNNER_TEMP/sine.ogg"
+          "$ffmpeg" -hide_banner -i "$RUNNER_TEMP/sine.ogg" -f null -
       - name: Name the files by OS
         shell: bash
         run: |

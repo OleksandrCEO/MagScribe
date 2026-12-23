@@ -1016,9 +1016,9 @@ const CREDITS = [
   { id: 'transcribeCpp', name: 'transcribe.cpp', licence: 'MIT' },
   { id: 'whisper', name: 'Whisper', licence: 'MIT' },
   { id: 'parakeet', name: 'Parakeet Ultra', licence: 'CC-BY-4.0' },
-  { id: 'ffmpeg', name: 'ffmpeg', licence: null }, // the system's own copy: nothing of it ships with the app
+  { id: 'ffmpeg', name: 'ffmpeg', licence: 'LGPL-2.1' }, // the build the Windows and macOS packages carry
   { id: 'electron', name: 'Electron', licence: 'MIT' },
-] as const satisfies readonly { id: LinkId & keyof Strings['about']['roles']; name: string; licence: string | null }[];
+] as const satisfies readonly { id: LinkId & keyof Strings['about']['roles']; name: string; licence: string }[];
 
 /** A page opened in the browser; the address stays in main. */
 const ExternalLink = ({ id, children }: { id: LinkId; children: ReactNode }) => (
@@ -1067,7 +1067,7 @@ export function AboutDialog({
             {CREDITS.map(({ id, name, licence }) => (
               <li key={id}>
                 <ExternalLink id={id}>{name}</ExternalLink> — {about.roles[id]}
-                {licence && ` · ${licence}`}
+                {` · ${licence}`}
               </li>
             ))}
           </ul>

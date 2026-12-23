@@ -1,5 +1,5 @@
 /**
- * Finding and starting the programs the app does not ship: ffmpeg and the claude / codex CLIs, plus the few
+ * Finding and starting the programs the app runs beside itself: ffmpeg and the claude / codex CLIs, plus the few
  * Windows system tools around them. No electron imports: `npm test` reads this file.
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';

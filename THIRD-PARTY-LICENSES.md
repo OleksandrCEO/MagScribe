@@ -15,15 +15,19 @@ and the native libraries of [transcribe.cpp](https://github.com/handy-computer/t
 (`@transcribe-cpp/*`, MIT). That package carries its own `licenses/` folder — transcribe.cpp, ggml, miniz and
 Silero VAD — which ships with it unchanged.
 
+**Next to it on Windows and macOS** (`resources/ffmpeg`): [FFmpeg](https://ffmpeg.org) 8.1.3, licensed under the
+**LGPL-2.1**, as a separate program with shared libraries. The build comes from
+[github.com/OleksandrCEO/ffmpeg](https://github.com/OleksandrCEO/ffmpeg/releases/tag/8.1.3-lgpl), where its exact
+source and build scripts are published; `LICENSE.txt` and `licenses/` beside it hold its terms and those of the
+libraries linked into it. The files may be replaced with another build, and an ffmpeg on `PATH` is used first.
+
 **Alongside, from Electron itself**: `LICENSE` (Electron, MIT) and `LICENSES.chromium.html` (Chromium and its
 own third parties, including Chromium's internal LGPL `libffmpeg.so` and the Apache-2.0 SwiftShader) are placed
 in the application directory by electron-forge and are not repeated here.
 
 **Not inside, and deliberately so:**
 
-- **ffmpeg.** MagScribe ships no ffmpeg binary. It calls whatever ffmpeg the system already has, so the copy in
-  use is the user's own and nothing is conveyed by us. (The common prebuilt static builds are GPLv3 — their
-  x264/x265 encoders force it — while MagScribe only decodes audio and encodes Opus. See `src/audio.ts`.)
+- **ffmpeg, on Linux.** The packages carry none: MagScribe calls the one the distribution provides.
 - **The speech models.** They are downloaded from the Hugging Face Hub by the user, on their word, and are never
   redistributed with the application. All three are GGUF conversions by handy-computer:
   [`whisper-large-v3-turbo-gguf`](https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf) and

@@ -253,8 +253,7 @@ const uk = {
       `${reason} Утиліта *ffmpeg* у системі не знайшлася.`,
       'Коротке відео чи аудіо MagScribe розпізнає й без неї — прочитає сам, декодером браузера. Але довгі ' +
         'файли, контейнери AVI та WMV і збереження аудіодоріжки без ffmpeg не вийдуть.',
-      'У Linux вона майже завжди є в пакетах дистрибутива (`ffmpeg`); для Windows і macOS збірки лежать на ' +
-        'сайті проєкту.',
+      'У Linux вона майже завжди є в пакетах дистрибутива (`ffmpeg`).',
     ],
   },
 
@@ -317,7 +316,7 @@ const uk = {
       transcribeCpp: 'рушій розпізнавання',
       whisper: 'моделі large-v3 і large-v3-turbo від OpenAI',
       parakeet: 'модель від Moondream на основі NVIDIA Parakeet',
-      ffmpeg: 'читає звук; береться із системи',
+      ffmpeg: 'читає звук; береться із системи, якщо є в ній',
       electron: 'оболонка застосунку',
     },
     repo: 'Сторінка на GitHub',
@@ -606,8 +605,7 @@ const en: typeof uk = {
       `${reason} The *ffmpeg* tool was not found on this machine.`,
       'A short video or audio file MagScribe transcribes without it — the browser decoder reads those. Long ' +
         'files, AVI and WMV containers and saving the audio track all need ffmpeg.',
-      'On Linux it is almost always in the distribution packages (`ffmpeg`); for Windows and macOS the builds ' +
-        'are on the project site.',
+      'On Linux it is almost always in the distribution packages (`ffmpeg`).',
     ],
   },
 
@@ -665,7 +663,7 @@ const en: typeof uk = {
       transcribeCpp: 'the transcription engine',
       whisper: 'the large-v3 and large-v3-turbo models by OpenAI',
       parakeet: 'the model by Moondream, built on NVIDIA Parakeet',
-      ffmpeg: 'reads the sound; taken from the system',
+      ffmpeg: 'reads the sound; the system’s own if there is one',
       electron: 'the application shell',
     },
     repo: 'Page on GitHub',
