@@ -27,6 +27,7 @@ import {
   type SelectedFile,
   type SettingsAnswer,
   type Theme,
+  SYSTEM_LANG_ARG,
 } from './ipc';
 import {
   checkJob,
@@ -231,6 +232,9 @@ const setWorking = (value: boolean): void => {
   }
 };
 
+/** The language of the system, out of every one its owner lists. Known only once the app is ready. */
+const systemLang = (): UiLang => pickUiLang(app.getPreferredSystemLanguages());
+
 /**
  * A window on our own bundle that cannot leave it. `hash` picks the renderer: `#cli` is the command line's.
  *
@@ -247,6 +251,7 @@ const openBundle = (options: BrowserWindowConstructorOptions, hash = ''): Browse
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true, // the default, spelled out: the preload below relies on it
+      additionalArguments: [`${SYSTEM_LANG_ARG}${systemLang()}`],
       ...options.webPreferences,
     },
   });
@@ -436,7 +441,7 @@ const runHeadless = (job: CliJob): void => {
  */
 const startCli = (parsed: CliJob): void => {
   const saved = readSettingsFile()[LANG_KEY];
-  setUiLang(UI_LANGS.find((lang) => lang === saved) ?? pickUiLang(app.getLocale())); // the window's language
+  setUiLang(UI_LANGS.find((lang) => lang === saved) ?? systemLang()); // the window's language
   const job: CliJob = {
     ...parsed,
     files: parsed.files.map((file) => path.resolve(file)),
@@ -879,7 +884,7 @@ const setMenu = (): void => {
 app.on('ready', () => {
   if (squirrel) return;
   // Until the window reports what it is set to, main speaks the system's language.
-  setUiLang(pickUiLang(app.getLocale()));
+  setUiLang(systemLang());
   setMenu();
   // The app is dark unless told otherwise, and this is what the first frame is painted with: the renderer
   // re-asserts the saved choice a moment later, but by then the window must not have flashed white.

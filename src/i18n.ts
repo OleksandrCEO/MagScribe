@@ -18,8 +18,11 @@ export const UI_LANGS: readonly UiLang[] = ['uk', 'en'];
 /** What the language picker in the settings window says — each in its own language, as every list of them does. */
 export const LANG_NAMES: Record<UiLang, string> = { uk: 'Українська', en: 'English' };
 
-/** A BCP 47 tag (`navigator.language`, `app.getLocale()`) → the closest language we have. */
-export const pickUiLang = (tag: string): UiLang => (tag.toLowerCase().startsWith('uk') ? 'uk' : 'en');
+/**
+ * The system's languages (BCP 47 tags) → the one a first run opens in. Ukrainian anywhere in the list is enough: an
+ * English Windows whose owner added Ukrainian, if only to type in it, is a Ukrainian speaker's.
+ */
+export const pickUiLang = (tags: string[]): UiLang => (tags.some((tag) => /^uk\b/i.test(tag)) ? 'uk' : 'en');
 
 /** «Німецька», «German»: the language's name in the interface's language, from the browser's own data. */
 export const languageName = (code: string, lang: UiLang): string => {

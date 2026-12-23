@@ -11,6 +11,9 @@ export type ExportedAudio = { path: string; size: number }; // an OGG/Opus file 
 // A file's sound for the engine, and how long the file itself runs, in seconds — what a merged run shifts by.
 export type Decoded = { samples: Float32Array; duration: number };
 
+// How main tells the preload the language a first run opens in: the window alone sees only the system's first one.
+export const SYSTEM_LANG_ARG = '--system-ui-lang=';
+
 export const THEMES = ['light', 'dark', 'system'] as const;
 export type Theme = (typeof THEMES)[number];
 

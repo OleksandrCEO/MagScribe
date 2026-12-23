@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
-import { byName, formatSize, languageName, pickUiLang, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
+import { byName, formatSize, languageName, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
 import { THEMES, type Decoded, type ExportedAudio, type SelectedFile, type Theme } from '@/ipc';
 import { MODELS } from '@/models';
 import type { AiTask, Prompts } from '@/prompts';
@@ -161,7 +161,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => readSetting(THEME_KEY, THEMES, 'dark'));
   // The interface language. Nothing saved yet means the system's own, which is what a first run should open in.
   const [uiLang, setUiLangState] = useState<UiLang>(() =>
-    readSetting(LANG_KEY, UI_LANGS, pickUiLang(navigator.language)),
+    readSetting(LANG_KEY, UI_LANGS, window.api.systemLang),
   );
   const [dialog, setDialog] = useState<'settings' | 'about' | null>(null);
   // The engines and the API as main keeps them (no key); null for the moment until main answers.

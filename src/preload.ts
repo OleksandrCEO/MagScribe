@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { AiSettings, AiSettingsUpdate, ApiRole } from './api';
 import type { CliJob, CliResult } from './cli';
-import type { UiLang } from './i18n';
+import { UI_LANGS, type UiLang } from './i18n';
+import { SYSTEM_LANG_ARG } from './ipc';
 import type { Decoded, ExportedAudio, LocalInfo, SelectedFile, SettingsAnswer, Theme, Transcription } from './ipc';
 import type { LinkId } from './links';
 import type { ModelId } from './models';
@@ -19,6 +20,8 @@ const subscribe = (channel: string, relay: (event: IpcRendererEvent, ...args: un
 // The only bridge between the renderer and the system. Keep it to what the UI actually needs.
 const api = {
   selectFiles: (): Promise<SelectedFile[]> => ipcRenderer.invoke('file:select'),
+  // What a first run opens in, before a language is chosen; main reads it off the system (`openBundle`).
+  systemLang: UI_LANGS.find((lang) => process.argv.includes(`${SYSTEM_LANG_ARG}${lang}`)) ?? 'en',
   // Modern Electron strips File.path; this is the only way to learn where a dropped file lives.
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   // Media into samples for either engine. `from` lets a stopped run resume: ffmpeg seeks there and decodes only

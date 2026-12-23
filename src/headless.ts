@@ -10,7 +10,7 @@
 import { connectionLabel } from '@/api';
 import type { CliJob, CliResult } from '@/cli';
 import { kindOf } from '@/formats';
-import { languageName, pickUiLang, STRINGS, UI_LANGS, type Strings } from '@/i18n';
+import { languageName, STRINGS, UI_LANGS, type Strings } from '@/i18n';
 import { MODEL_IDS, MODELS, recommendedModel } from '@/models';
 import { errorText, inPool, percentLines } from '@/lib/utils';
 import {
@@ -100,7 +100,7 @@ const translate = async (srt: string, original: string | null, prompt: string, s
 const run = async (): Promise<void> => {
   const { settings, ...job } = await window.api.cliJob();
   for (const [key, value] of Object.entries(settings)) localStorage.setItem(key, value);
-  const lang = readSetting(LANG_KEY, UI_LANGS, pickUiLang(navigator.language));
+  const lang = readSetting(LANG_KEY, UI_LANGS, window.api.systemLang);
   const s = STRINGS[lang];
   window.api.setLang(lang); // main's own lines (ffmpeg, memory) in the same language as ours
 
