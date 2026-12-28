@@ -8,7 +8,7 @@ several of these licences ask to accompany the software, not merely the source r
 ## What is and is not inside the application
 
 **Inside** (`resources/app.asar`): the bundled renderer and main process, which include compiled code from the
-npm packages listed at the end of this file and the five Geist `.woff2` font files.
+npm packages listed at the end of this file and the eight Inter `.woff2` font files.
 
 **Next to it** (`resources/app.asar.unpacked/node_modules`): the transcription engine — `transcribe-cpp`, `koffi`
 and the native libraries of [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) for the platform
@@ -40,19 +40,18 @@ in the application directory by electron-forge and are not repeated here.
 
 ---
 
-## Geist (SIL Open Font License 1.1)
+## Inter (SIL Open Font License 1.1)
 
-`@fontsource-variable/geist` 5.3.0 — five `.woff2` files ship inside the application.
+`@fontsource-variable/inter` 6.0.1 — eight `.woff2` files ship inside the application.
 
-> Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
-> Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+> Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
 
 ```
-Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font) Geist-Italic[wght].ttf: Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
+https://scripts.sil.org/OFL
 
 
 -----------------------------------------------------------
@@ -475,7 +474,7 @@ inlines. Regenerate after a dependency change.
 | `@floating-ui/dom` | 1.8.0 | MIT |
 | `@floating-ui/react-dom` | 2.1.9 | MIT |
 | `@floating-ui/utils` | 0.2.12 | MIT |
-| `@fontsource-variable/geist` | 5.3.0 | OFL-1.1 |
+| `@fontsource-variable/inter` | 6.0.1 | OFL-1.1 |
 | `@koromix/koffi-linux-x64` | 3.3.8 | MIT |
 | `@transcribe-cpp/linux-x64-cpu-vulkan` | 0.5.1 | MIT |
 | `@types/debug` | 4.1.13 | MIT |

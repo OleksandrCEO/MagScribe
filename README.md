@@ -157,7 +157,7 @@ npx tsc --noEmit && npm run lint
 
 MIT — див. [LICENSE](LICENSE).
 
-Сторонні компоненти та їхні умови (зокрема шрифт Geist під SIL OFL 1.1 та іконки Lucide під ISC) зібрані у
+Сторонні компоненти та їхні умови (зокрема шрифт Inter під SIL OFL 1.1 та іконки Lucide під ISC) зібрані у
 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md); той самий файл кладеться поруч із встановленим застосунком.
 
 MagScribe не постачає ні ваги моделі, ні Claude Code — усе це береться з машини користувача або завантажується ним
