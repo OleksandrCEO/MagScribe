@@ -36,16 +36,18 @@ export const writeSetting = (key: string, value: string): void => {
   mirrorSettings();
 };
 
-// What settings.json may hold: a setting is short, the history is five runs, a prompt is at most MAX_PROMPT.
+const HISTORY_KEY = 'history';
+
+// What settings.json may hold: a setting is short, a prompt is at most MAX_PROMPT.
 const MAX_SETTINGS = 1 << 20;
 
-/** Every setting the window holds, as one map. */
+/** Every setting the window holds, as one map; not the history, which grows and which the command line never reads. */
 export const settingsSnapshot = (): Record<string, string> => {
   const all: Record<string, string> = {};
   try {
     for (let index = 0; index < localStorage.length; index += 1) {
       const key = localStorage.key(index);
-      if (key !== null) all[key] = localStorage.getItem(key) ?? '';
+      if (key !== null && key !== HISTORY_KEY) all[key] = localStorage.getItem(key) ?? '';
     }
   } catch {
     // blocked storage: there is nothing to hand over
@@ -125,11 +127,16 @@ export const translateTargets = (mode: TranslateMode, langs: string[], original:
   // `zh-Hans` is Chinese too: a translation's code may carry a script, the speech language's never does.
   (mode === 'all' ? TRANSLATE_LANGS : mode === 'pick' ? langs : []).filter((code) => code.split('-')[0] !== original);
 
-const HISTORY_KEY = 'history';
 // Shown or hidden; the runs are recorded either way. The stored words stay `on`/`off`, so a saved choice still reads.
 export const HISTORY_MODES = ['on', 'off'] as const;
 export const HISTORY_MODE_KEY = 'history.mode';
-const HISTORY_SIZE = 5;
+
+// Whether a run's texts stay on disk (archive.ts), and with it how long the history is: a kept text goes with its
+// entry, so everything on disk is on the list. `off` keeps nothing new and leaves what is there alone.
+export const KEEP_MODES = ['off', '100', 'all'] as const;
+export type KeepMode = (typeof KEEP_MODES)[number];
+export const KEEP_KEY = 'transcripts.keep';
+const HISTORY_SIZE = 100; // unless everything is kept
 
 const isSelectedFile = (value: unknown): value is SelectedFile => {
   if (typeof value !== 'object' || value === null) return false;
@@ -152,15 +159,17 @@ export const readHistory = (): HistoryEntry[] => {
     // be anything; it would only be refused on a click.
     return saved
       .map((entry: unknown) => (Array.isArray(entry) ? entry : [entry]))
-      .filter((files) => files.length > 0 && files.every((file) => isSelectedFile(file) && kindOf(file.name) !== null))
-      .slice(0, HISTORY_SIZE);
+      .filter((files) => files.length > 0 && files.every((file) => isSelectedFile(file) && kindOf(file.name) !== null));
   } catch {
     return [];
   }
 };
 
 /** The run on top of the history, once: the same files again move their entry up instead of adding a row. */
-export const withRecent = (history: HistoryEntry[], files: SelectedFile[]): HistoryEntry[] =>
-  [files, ...history.filter((entry) => entryKey(entry) !== entryKey(files))].slice(0, HISTORY_SIZE);
+export const withRecent = (history: HistoryEntry[], files: SelectedFile[], keep: KeepMode): HistoryEntry[] =>
+  [files, ...history.filter((entry) => entryKey(entry) !== entryKey(files))].slice(
+    0,
+    keep === 'all' ? undefined : HISTORY_SIZE,
+  );
 
 export const writeHistory = (entries: HistoryEntry[]): void => writeSetting(HISTORY_KEY, JSON.stringify(entries));

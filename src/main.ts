@@ -16,6 +16,7 @@ import {
   shell,
 } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,6 +30,7 @@ import {
   type Theme,
   SYSTEM_LANG_ARG,
 } from './ipc';
+import { parseSaved, type Saved } from './archive';
 import {
   checkJob,
   isCliResult,
@@ -329,16 +331,20 @@ const readSettingsFile = (): Record<string, string> => {
   }
 };
 
-// The window's settings after every change, for the command line (see storage.ts). Only the window's own say
-// counts, and a rename puts the whole file in place at once, so a run never reads half of one.
+/** The whole file in place at once, by a rename: nobody ever reads half of one, and a crash leaves the old one. */
+const replaceFile = (target: string, text: string): void => {
+  const next = `${target}.${process.pid}`;
+  fs.writeFileSync(next, text, { mode: 0o600 });
+  fs.renameSync(next, target);
+};
+
+// The window's settings after every change, for the command line (see storage.ts). Only the window's own say counts.
 ipcMain.on('settings:mirror', (event, raw: unknown) => {
   if (mainWindow === null || event.sender !== mainWindow.webContents) return;
   const settings = parseSettings(raw);
   if (settings === null) return;
-  const next = `${settingsFile()}.${process.pid}`;
   try {
-    fs.writeFileSync(next, JSON.stringify(settings));
-    fs.renameSync(next, settingsFile());
+    replaceFile(settingsFile(), JSON.stringify(settings));
   } catch {
     // the command line then runs on the settings handed over before; not worth an error in the window
   }
@@ -744,6 +750,44 @@ ipcMain.handle('files:save', async (_event, files: unknown): Promise<number | nu
   rememberSaveDir(path.join(folder, checked[0].name));
   return checked.length;
 });
+
+// The runs kept on disk (archive.ts). A key is the entry's file paths, so its hash names the file: whatever the window
+// sends, it stays in this folder. Synchronous on purpose: a save, a list and a delete happen in the order asked.
+const transcriptFile = (key: unknown): string => {
+  if (typeof key !== 'string' || key === '') throw new Error('transcripts: a run needs a key');
+  const name = createHash('sha256').update(key).digest('hex');
+  return path.join(app.getPath('userData'), 'transcripts', `${name}.json`);
+};
+
+const requireKeys = (keys: unknown): unknown[] => {
+  if (!Array.isArray(keys)) throw new Error('transcripts: needs a list of keys');
+  return keys;
+};
+
+ipcMain.handle('transcripts:save', (_event, key: unknown, raw: unknown): void => {
+  const target = transcriptFile(key);
+  const run = parseSaved(raw);
+  if (run === null) throw new Error('transcripts:save needs a finished run');
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  replaceFile(target, JSON.stringify(run));
+});
+
+ipcMain.handle('transcripts:read', (_event, key: unknown): Saved | null => {
+  const target = transcriptFile(key);
+  try {
+    return parseSaved(JSON.parse(fs.readFileSync(target, 'utf-8')));
+  } catch {
+    return null; // never kept, or damaged: the window offers the run again
+  }
+});
+
+ipcMain.handle('transcripts:list', (_event, keys: unknown): unknown[] =>
+  requireKeys(keys).filter((key) => fs.existsSync(transcriptFile(key))),
+);
+
+ipcMain.handle('transcripts:delete', (_event, keys: unknown): void =>
+  requireKeys(keys).forEach((key) => fs.rmSync(transcriptFile(key), { force: true })),
+);
 
 ipcMain.handle('audio:save', async (_event, fromPath: unknown, suggestedName: unknown): Promise<boolean> => {
   // Only the track we just produced may be copied out — the renderer never gets to name arbitrary sources.

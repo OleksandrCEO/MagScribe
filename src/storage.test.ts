@@ -6,6 +6,7 @@ import {
   readPrompts,
   readSetting,
   readTranslateLangs,
+  settingsSnapshot,
   TRANSLATE_LANGS,
   translateTargets,
   withRecent,
@@ -19,6 +20,10 @@ const stored = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: {
+    get length() {
+      return stored.size;
+    },
+    key: (index: number) => [...stored.keys()][index] ?? null,
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => void stored.set(key, value),
   },
@@ -55,19 +60,28 @@ test('readHistory drops what is not a run of files the window takes', () => {
   assert.deepEqual(readHistory(), []);
 });
 
-test('withRecent moves a run that is already there to the top and keeps five', () => {
-  const runs = ['1', '2', '3', '4', '5'].map((n) => [file(`${n}.mp4`)]);
-  const names = (list: typeof runs) => list.map((run) => run[0].name.charAt(0)).join('');
-  assert.equal(names(withRecent(runs, [file('3.mp4')])), '31245');
-  assert.equal(names(withRecent(runs, [file('6.mp4')])), '61234');
+test('withRecent moves a run that is already there to the top and keeps a hundred, or all', () => {
+  const runs = Array.from({ length: 100 }, (_, n) => [file(`${n}.mp4`)]);
+  const names = (list: typeof runs) => list.map((run) => run[0].name);
+  assert.deepEqual(names(withRecent(runs, [file('2.mp4')], '100')).slice(0, 4), ['2.mp4', '0.mp4', '1.mp4', '3.mp4']);
+  assert.equal(withRecent(runs, [file('2.mp4')], '100').length, 100);
+  const added = names(withRecent(runs, [file('new.mp4')], '100'));
+  assert.deepEqual([added.length, added[0], added.at(-1)], [100, 'new.mp4', '98.mp4']);
+  assert.equal(withRecent(runs, [file('new.mp4')], 'all').length, 101);
   // The same files in another order are another run.
   const pair = [file('a.mp4'), file('b.mp4')];
-  assert.equal(withRecent([pair], [...pair].reverse()).length, 2);
+  assert.equal(withRecent([pair], [...pair].reverse(), '100').length, 2);
 });
 
 test('the history survives a write and a read', () => {
   writeHistory([[file('a.mp4')]]);
   assert.deepEqual(readHistory(), [[file('a.mp4')]]);
+});
+
+test('the settings handed to the command line leave the history out', () => {
+  stored.set('lang', 'uk');
+  writeHistory([[file('a.mp4')]]);
+  assert.deepEqual(settingsSnapshot(), { lang: 'uk' });
 });
 
 test('readTranslateLangs keeps the list order and drops a code the list does not know', () => {

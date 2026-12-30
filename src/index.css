@@ -208,3 +208,19 @@
     background-color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
   }
 }
+
+/*
+ * With scrollbar-inset: the scrollbar is there only while the pointer is over the box. The colour goes through the
+ * box's own `color`, which its rows set for themselves: Chromium does not repaint a scrollbar when only the rule of
+ * the ::-webkit-scrollbar-thumb starts or stops matching.
+ */
+@utility scrollbar-on-hover {
+  color: transparent;
+  &:hover {
+    color: var(--muted-foreground);
+  }
+  &::-webkit-scrollbar-thumb,
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, currentColor 45%, transparent);
+  }
+}

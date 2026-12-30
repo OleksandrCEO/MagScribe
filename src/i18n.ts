@@ -64,6 +64,8 @@ const uk = {
     dropPick: 'Вибрати файл',
     recent: 'Нещодавні',
     forget: 'Прибрати з історії',
+    rerun: 'Транскрибувати ще раз',
+    reopen: 'Відкрити сам файл',
     unpick: 'Прибрати файл',
     andMore: (n: number): string => ` і ще ${n}`,
     reorder: 'Перетягніть, щоб змінити порядок (або Alt+↑↓)',
@@ -162,6 +164,7 @@ const uk = {
     process: 'Опрацювати',
     processing: 'Готую конспект…',
     chapters: 'Таймкоди',
+    makeChapters: 'Скласти таймкоди',
     chaptering: 'Готую таймкоди…',
     translate: 'Перекласти',
     translations: 'Переклад',
@@ -181,6 +184,16 @@ const uk = {
     running: 'перекладається…',
     noLanguages: 'Мови перекладу не обрано.',
     pickLanguages: 'Обрати в налаштуваннях',
+  },
+
+  forgetDialog: {
+    title: 'Видалити транскрибацію?',
+    cancel: 'Скасувати',
+    confirm: 'Видалити',
+    body: (name: string): string[] => [
+      `Рядок *${name}* зникне з історії, а його текст, субтитри, конспект, таймкоди й переклади — з диска.`,
+      'Сам файл лишиться на місці.',
+    ],
   },
 
   /** The native question before a folder save overwrites files that are already there. */
@@ -318,6 +331,11 @@ const uk = {
     recentHint:
       'Файли, які транскрибували, під зоною перетягування. Прихований список і далі поповнюється; рядок ' +
       'прибирає хрестик біля нього.',
+    keep: 'Зберігати транскрибації',
+    keepModes: { off: 'Ні', '100': 'Останні 100', all: 'Усі' },
+    keepHint:
+      'Текст, субтитри, конспект, таймкоди й переклади лишаються в теці застосунку, і рядок у «Нещодавніх» ' +
+      'відкриває їх готовими. Прибраний рядок видаляє їх з диска. «Останні 100» видаляє й найстаріші, коли додається нова.',
     translateHint:
       'Кнопка «Перекласти» на екрані субтитрів перекладає на кожну мову окремим запитом. Мову розпізнавання ' +
       'пропускає.',
@@ -440,6 +458,8 @@ const en: typeof uk = {
     dropPick: 'Choose a file',
     recent: 'Recent',
     forget: 'Remove from history',
+    rerun: 'Transcribe again',
+    reopen: 'Open the file itself',
     unpick: 'Remove the file',
     andMore: (n: number): string => ` and ${n} more`,
     reorder: 'Drag to reorder (or Alt+↑↓)',
@@ -537,6 +557,7 @@ const en: typeof uk = {
     process: 'Process',
     processing: 'Writing the summary…',
     chapters: 'Chapters',
+    makeChapters: 'Write chapters',
     chaptering: 'Writing the chapters…',
     translate: 'Translate',
     translations: 'Translation',
@@ -555,6 +576,16 @@ const en: typeof uk = {
     running: 'translating…',
     noLanguages: 'No translation languages are chosen.',
     pickLanguages: 'Choose them in the settings',
+  },
+
+  forgetDialog: {
+    title: 'Delete the transcript?',
+    cancel: 'Cancel',
+    confirm: 'Delete',
+    body: (name: string): string[] => [
+      `*${name}* leaves the history, and its text, subtitles, summary, chapters and translations leave the disk.`,
+      'The file itself stays where it is.',
+    ],
   },
 
   filesDialog: {
@@ -686,6 +717,12 @@ const en: typeof uk = {
     recentHint:
       'The files you transcribed, under the drop zone. A hidden list still fills up; the cross beside a row ' +
       'removes it.',
+    keep: 'Keep transcripts',
+    keepModes: { off: 'No', '100': 'Last 100', all: 'All' },
+    keepHint:
+      'The text, subtitles, summary, chapters and translations stay in the app’s folder, and a row under “Recent” ' +
+      'opens them as they were. Removing the row deletes them from the disk. “Last 100” also deletes the oldest when a new one ' +
+      'is added.',
     translateHint:
       'The “Translate” button on the subtitles screen translates into each language in a request of its own. ' +
       'The speech language is skipped.',

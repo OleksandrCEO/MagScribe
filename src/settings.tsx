@@ -20,7 +20,7 @@ import { MODEL_IDS, MODELS, type ModelId, type ModelState } from '@/models';
 import type { LinkId } from '@/links';
 import { DEFAULT_PROMPTS, PROMPT_FIELDS, type AiTask, type Prompts } from '@/prompts';
 import { DEEPGRAM, LOCAL, SUMMARY_PROVIDERS, type Provider } from '@/providers';
-import { HISTORY_MODES, TRANSLATE_LANGS, TRANSLATE_MODES, type TranslateMode } from '@/storage';
+import { HISTORY_MODES, KEEP_MODES, type KeepMode, TRANSLATE_LANGS, TRANSLATE_MODES, type TranslateMode } from '@/storage';
 import { cn } from 'cn';
 
 /**
@@ -769,6 +769,8 @@ type SettingsProps = {
   onTranslateLangs: (codes: string[]) => void;
   showHistory: boolean;
   onShowHistory: (show: boolean) => void;
+  keep: KeepMode;
+  onKeep: (keep: KeepMode) => void;
   onClose: () => void;
 };
 
@@ -792,6 +794,8 @@ export function SettingsDialog({
   onTranslateLangs,
   showHistory,
   onShowHistory,
+  keep,
+  onKeep,
   onClose,
 }: SettingsProps) {
   const languages = byName(TRANSLATE_LANGS, lang);
@@ -939,6 +943,18 @@ export function SettingsDialog({
             />
           </div>
           <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.recentHint}</p>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-[13px] font-medium">{s.settings.keep}</span>
+            <Choice
+              value={keep}
+              options={KEEP_MODES.map((value) => ({ value, label: s.settings.keepModes[value] }))}
+              onChange={onKeep}
+            />
+          </div>
+          <p className="text-xs leading-[1.55] text-muted-foreground">{s.settings.keepHint}</p>
         </div>
       </div>
     </Modal>

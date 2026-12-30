@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { Saved } from './archive';
 import type { AiSettings, AiSettingsUpdate, ApiRole } from './api';
 import type { CliJob, CliResult } from './cli';
 import { UI_LANGS, type UiLang } from './i18n';
@@ -84,6 +85,12 @@ const api = {
     ipcRenderer.invoke('files:save', files),
   saveAudio: (fromPath: string, suggestedName: string): Promise<boolean> =>
     ipcRenderer.invoke('audio:save', fromPath, suggestedName),
+  // The runs kept on disk (archive.ts), each under its history entry's key: written over, read back (null when there
+  // is none, or its file is damaged), which of the entries have one, and removed for good.
+  saveTranscript: (key: string, run: Saved): Promise<void> => ipcRenderer.invoke('transcripts:save', key, run),
+  readTranscript: (key: string): Promise<Saved | null> => ipcRenderer.invoke('transcripts:read', key),
+  savedTranscripts: (keys: string[]): Promise<string[]> => ipcRenderer.invoke('transcripts:list', keys),
+  deleteTranscripts: (keys: string[]): Promise<void> => ipcRenderer.invoke('transcripts:delete', keys),
   // Resolves false when the clipboard refused the text; the window says so instead of a false «Скопійовано».
   copyText: (text: string): Promise<boolean> => ipcRenderer.invoke('clipboard:write', text),
   // Lets main keep the machine awake and ask before the window closes mid-run.

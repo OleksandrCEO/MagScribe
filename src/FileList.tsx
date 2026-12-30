@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { FileVideoIcon, GripVerticalIcon, XIcon } from 'lucide-react';
 import { cn } from 'cn';
 import { formatSize, type Strings } from '@/i18n';
 import type { SelectedFile } from '@/ipc';
 
-type CloseProps = { label: string; className?: string; onClick: () => void };
+type HoverProps = { label: string; className?: string; onClick: () => void };
 
-/** A grey ×, white under the pointer, shown only while the pointer is on its row (the row carries `group`). */
-export const HoverClose = ({ label, className, onClick }: CloseProps) => (
+/** A grey icon, white under the pointer, shown only while the pointer is on its row (the row carries `group`). */
+export const HoverButton = ({ label, className, onClick, children }: HoverProps & { children: ReactNode }) => (
   <button
     type="button"
     aria-label={label}
@@ -19,8 +19,14 @@ export const HoverClose = ({ label, className, onClick }: CloseProps) => (
     )}
     onClick={onClick}
   >
-    <XIcon className="size-3.5" />
+    {children}
   </button>
+);
+
+export const HoverClose = (props: HoverProps) => (
+  <HoverButton {...props}>
+    <XIcon className="size-3.5" />
+  </HoverButton>
 );
 
 const moved = <T,>(list: T[], from: number, to: number): T[] => {

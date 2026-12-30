@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
+import type { Result } from '@/archive';
 import { byName, formatSize, languageName, setUiLang, STRINGS, UI_LANGS, type UiLang } from '@/i18n';
 import { THEMES, type Decoded, type ExportedAudio, type SelectedFile, type Theme, type Transcription } from '@/ipc';
 import { MODELS } from '@/models';
@@ -41,6 +42,8 @@ import {
   entryKey,
   HISTORY_MODE_KEY,
   HISTORY_MODES,
+  KEEP_KEY,
+  KEEP_MODES,
   LANG_KEY,
   readHistory,
   readPrompts,
@@ -56,6 +59,7 @@ import {
   writeSetting,
   writeTranslateLangs,
   type HistoryEntry,
+  type KeepMode,
   type TranslateMode,
 } from '@/storage';
 import { decodeInBrowser, SAMPLE_RATE } from '@/pcm';
@@ -74,11 +78,11 @@ import {
   toTimedText,
   withSpeakers,
   type Part,
-  type Segment,
 } from '@/subtitles';
 import { connectionLabel, type AiSettings } from '@/api';
 import { useLocalModel } from '@/useLocalModel';
-import { finishedOnly, useTranslations, type Translations } from '@/useTranslations';
+import { useArchive } from '@/useArchive';
+import { finishedOnly, useTranslations } from '@/useTranslations';
 import { pieceEngine, SPEECH_LANGS, transcribeInPieces, type Language } from '@/transcribe';
 import { cn } from 'cn';
 import { errorText, uniqueNames } from '@/lib/utils';
@@ -154,18 +158,6 @@ type Step = { index: number; total: number };
 // Where a stopped run picks up: a file of the list, and a second of it (only ever past 0 for a single file).
 type Resume = { index: number; at: number };
 
-/** One text with everything made out of it: a file of its own, or a whole run of several in one. */
-type Result = {
-  name: string; // what it is called on screen and saved as, no two alike in one run
-  ready: boolean; // its file has been transcribed to the end
-  text: string;
-  segments: Segment[]; // timestamped speech, behind the subtitles and chapters
-  subtitles: string; // the .srt itself, so it can be fixed up before saving
-  summary: string;
-  chapters: string;
-  translations: Translations;
-};
-
 const blankResult = (name: string): Result => ({
   name,
   ready: false,
@@ -189,6 +181,9 @@ export default function App() {
   // Hidden is only hidden: the runs are still recorded, so the list is all there when it is shown again.
   const [showHistory, setShowHistory] = useState(() => readSetting(HISTORY_MODE_KEY, HISTORY_MODES, 'on') === 'on');
   const [history, setHistory] = useState<HistoryEntry[]>(readHistory); // runs asked for, newest first
+  const [keep, setKeep] = useState<KeepMode>(() => readSetting(KEEP_KEY, KEEP_MODES, '100'));
+  const [saved, setSaved] = useState<string[]>([]); // the history entries whose texts are on disk, by key
+  const [forgetting, setForgetting] = useState<HistoryEntry | null>(null); // one of them, about to be deleted
   const [dragging, setDragging] = useState(false);
   // Dark by default: this is a window people leave open through a long run, and the system's choice is one click away.
   const [theme, setTheme] = useState<Theme>(() => readSetting(THEME_KEY, THEMES, 'dark'));
@@ -268,6 +263,13 @@ export default function App() {
   const failWith = (error: unknown): void => {
     toast.error(errorText(error));
   };
+
+  const { keepAs, flush: flushArchive } = useArchive({
+    results,
+    language: unknownLang ? null : language,
+    on: keep !== 'off',
+    onError: failWith,
+  });
 
   /** Hands out a job's number; the answer is whether a stop has come since. */
   const beginJob = (): (() => boolean) => {
@@ -354,6 +356,12 @@ export default function App() {
   useEffect(() => writeSetting(SPEAKERS_KEY, speakers ? 'on' : 'off'), [speakers]);
   useEffect(() => writeSetting(TRANSLATE_MODE_KEY, translateMode), [translateMode]);
   useEffect(() => writeTranslateLangs(translateLangs), [translateLangs]);
+  useEffect(() => writeSetting(KEEP_KEY, keep), [keep]);
+
+  // Asked again when the history changes and when the window comes back to it from a run.
+  useEffect(() => {
+    if (!ran) void window.api.savedTranscripts(history.map(entryKey)).then(setSaved);
+  }, [history, ran]);
 
   // The engine lives in main with the rest of the API settings; it can only change while the settings are open.
   useEffect(() => {
@@ -390,6 +398,8 @@ export default function App() {
   };
 
   const clearResults = (): void => {
+    flushArchive();
+    keepAs(null);
     setResults([]);
     openResult(0);
     setRan(false);
@@ -428,13 +438,38 @@ export default function App() {
     setFresh(false);
     clearResults();
     const { text, segments: lines, srt } = run;
-    setResults([{ ...blankResult(stem(doc.name)), ready: true, text, segments: lines, subtitles: srt }]);
+    const asOpened = [{ ...blankResult(stem(doc.name)), ready: true, text, segments: lines, subtitles: srt }];
+    setResults(asOpened);
+    keepAs({ key: entryKey([doc]), asOpened });
     setRan(true);
     if (kind === 'subtitles') {
       setView('subtitles');
       setUnknownLang(true);
     }
-    remember(withRecent(history, [doc]));
+    remember(withRecent(history, [doc], keep));
+  };
+
+  /** A history entry: its texts as they were left when they are on disk, its files to run otherwise. */
+  const openEntry = async (entry: HistoryEntry): Promise<void> => {
+    const key = entryKey(entry);
+    const run = await window.api.readTranscript(key);
+    if (run === null) {
+      pickFiles(entry, true);
+      return;
+    }
+    setFiles(entry);
+    setFresh(false);
+    clearResults();
+    setResults(run.results);
+    openResult(run.results.length > 1 ? null : 0);
+    setRan(true);
+    keepAs({ key, asOpened: run.results });
+    const kind = kindOf(entry[0].name);
+    if (kind === 'subtitles') setView('subtitles'); // where the file itself opens
+    // The translations skip the recording's language, and another run of these files would take it. Opened subtitles
+    // are in a language nobody named, unless it was picked since.
+    if (kind === 'media' || run.language !== null) setLanguage(run.language);
+    else setUnknownLang(true);
   };
 
   /**
@@ -483,10 +518,17 @@ export default function App() {
     }
   };
 
+  /** The history from now on. An entry that is not in it any more takes its texts on disk with it. */
   const remember = (entries: HistoryEntry[]): void => {
+    const left = new Set(entries.map(entryKey));
+    const gone = history.map(entryKey).filter((key) => !left.has(key));
+    if (gone.length > 0) window.api.deleteTranscripts(gone).catch(failWith);
     setHistory(entries);
     writeHistory(entries);
   };
+
+  const forget = (entry: HistoryEntry): void =>
+    remember(history.filter((each) => entryKey(each) !== entryKey(entry)));
 
   const switchHistory = (show: boolean): void => {
     setShowHistory(show);
@@ -591,6 +633,7 @@ export default function App() {
       setRan(true);
     };
     if (!resuming) clearResults();
+    keepAs({ key: entryKey(list) });
     if (!apart) {
       // A resumed run keeps the text it has; what was made out of that text is about to be out of date.
       setResults([{ ...blankResult(joinedName), text: resuming ? transcript : '' }]);
@@ -684,7 +727,7 @@ export default function App() {
   /** Starts the run, or arranges for it: the model may still be loading, or not be downloaded at all yet. */
   const startOrWait = (from?: Resume): void => {
     pendingFrom.current = from;
-    if (files.length > 0) remember(withRecent(history, files));
+    if (files.length > 0) remember(withRecent(history, files, keep));
     setFresh(false);
     if (viaApi || device) {
       void startTranscription(from, !viaApi);
@@ -988,8 +1031,10 @@ export default function App() {
       s={s}
       history={history}
       current={files}
-      onPick={(entry) => pickFiles(entry, true)}
-      onForget={(entry) => remember(history.filter((each) => entryKey(each) !== entryKey(entry)))}
+      saved={saved}
+      onOpen={(entry) => void openEntry(entry).catch(failWith)}
+      onRerun={(entry) => pickFiles(entry, true)}
+      onForget={(entry) => (saved.includes(entryKey(entry)) ? setForgetting(entry) : forget(entry))}
     />
   );
 
@@ -1100,12 +1145,16 @@ export default function App() {
         {stage === 'pick' ? (
           // Two equal halves around the zone keep it in the middle; the history sits in the lower one, above the pill.
           // pt-14 clears the top bar and pb-24 the pill, pb-33 the progress block over it too (the model loading):
-          // a long file list may take everything in between. The history keeps its own height (five rows at most): it
-        // moves the zone up rather than scroll.
+          // a long file list may take everything in between. The history asks for the height of its five rows and a hair
+          // (basis-58): a lower window first takes the space above the zone, then rows of the history.
           <div className={cn('absolute inset-0 flex flex-col items-center px-6 pt-14', bar ? 'pb-33' : 'pb-24')}>
-            <div className="flex-1" />
+            <div className={cn('flex-1', recent && 'shrink-9999 basis-58')} />
             {dropZone}
-            <div className="flex w-120 max-w-full flex-1 flex-col justify-center">{recent}</div>
+            <div
+              className={cn('flex w-120 max-w-full flex-1 flex-col justify-center', recent && 'basis-58 @container-size')}
+            >
+              {recent}
+            </div>
           </div>
         ) : (
           // The text scrolls inside its own panel: the top bar, the pill and the progress block stay put.
@@ -1414,7 +1463,7 @@ export default function App() {
                         'chapters',
                         chapters,
                         <ListOrderedIcon />,
-                        { open: s.pill.chapters, run: s.pill.chapters, running: s.pill.chaptering },
+                        { open: s.pill.chapters, run: s.pill.makeChapters, running: s.pill.chaptering },
                         segments.length > 0,
                       )
                     : aiButton('summary', summary, <SparklesIcon />, {
@@ -1512,6 +1561,19 @@ export default function App() {
             window.api.answerClose(false);
           }}
         />
+        <ConfirmDialog
+          open={forgetting !== null}
+          title={s.forgetDialog.title}
+          cancel={s.forgetDialog.cancel}
+          confirm={s.forgetDialog.confirm}
+          close={s.ui.close}
+          body={s.forgetDialog.body(forgetting?.[0].name ?? '')}
+          onConfirm={() => {
+            if (forgetting) forget(forgetting);
+            setForgetting(null);
+          }}
+          onClose={() => setForgetting(null)}
+        />
         <SetupDialog
           s={s}
           open={askModel !== null && !setupDone}
@@ -1577,6 +1639,8 @@ export default function App() {
           onTranslateLangs={setTranslateLangs}
           showHistory={showHistory}
           onShowHistory={switchHistory}
+          keep={keep}
+          onKeep={setKeep}
           onClose={() => setDialog(null)}
         />
         <AboutDialog
